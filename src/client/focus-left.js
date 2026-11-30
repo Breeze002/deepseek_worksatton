@@ -39,6 +39,11 @@ export function conversationRegion() {
 /** The composer in the conversation's own column: the shell puts it below the scroller. */
 export const composerIn = (region) => {
   if (region === null || region === undefined) return null;
+  // The shell marks its composer explicitly. Relying on geometry alone missed it in this layout, and
+  // the fallback then focused the scroller — whose default focus ring is the blue box the reader saw.
+  const marked = [...document.querySelectorAll('[data-composer-input]')]
+    .find((node) => node.closest('.dsc-member-panel') === null && node.getBoundingClientRect().width > 0);
+  if (marked !== undefined) return marked;
   const box = region.getBoundingClientRect();
   let best = null;
   for (const node of document.querySelectorAll('[contenteditable="true"], textarea')) {
@@ -46,8 +51,6 @@ export const composerIn = (region) => {
     const rect = node.getBoundingClientRect();
     if (rect.width === 0) continue;
     if (rect.left < box.left - 40 || rect.right > box.right + 40) continue;
-    // The shell puts the composer directly under the scroller; a field anywhere else is somebody
-    // else's input (a search box, a dialog) and taking the focus there would be wrong.
     if (rect.top < box.bottom - 80) continue;
     if (best === null || rect.top < best.getBoundingClientRect().top) best = node;
   }
@@ -55,26 +58,42 @@ export const composerIn = (region) => {
 };
 
 /**
+ * Focus the conversation's composer without needing the scroller.
+ *
+ * Used after a click on this plugin's own surfaces: the board may be the visible panel, so there is
+ * no conversation region to search, yet the Session being opened has a composer.
+ */
+
+/**
  * Put the keyboard back in the conversation.
  *
  * @returns which route was taken, for the markers: `already-left` means it was left alone.
  */
-export const focusConversation = (region = conversationRegion()) => {
-  if (region === null) return 'no-region';
+export const focusComposer = () => {
+  const candidates = [...document.querySelectorAll('[data-composer-input]')]
+    .filter((node) => node.closest('.dsc-member-panel') === null);
+  const composer = candidates.find((node) => node.getBoundingClientRect().width > 0) ?? candidates[0];
+  if (composer === undefined) return false;
+  composer.focus({ preventScroll: true });
+  return document.activeElement === composer;
+};
+
+export const focusConversation = (region) => {
+  // Try the marked composer first: scanning every div for the region is the expensive part, and it
+  // is only needed when the shell's own marker is missing.
+  if (focusComposer() === true) return 'composer';
+  const area = region === undefined ? conversationRegion() : region;
+  if (area === null) return 'no-region';
   const active = document.activeElement;
-  if (active !== null && active !== undefined && region.contains(active)) return 'already-left';
-  const composer = composerIn(region);
+  if (active !== null && active !== undefined && area.contains(active)) return 'already-left';
+  const composer = composerIn(area);
   if (composer !== null) {
     composer.focus({ preventScroll: true });
     return 'composer';
   }
-  try {
-    region.tabIndex = -1;
-    region.focus({ preventScroll: true });
-    return 'region';
-  } catch {
-    return 'failed';
-  }
+  // No composer found: leave the focus alone. Focusing the scroller drew a focus ring around the
+  // conversation, which reads as a selection box and does not accept typing.
+  return 'no-composer';
 };
 
 /**
@@ -93,7 +112,7 @@ export const createFocusKeeper = (deps = {}) => {
     // Two frames: the shell renders the entered Session (and its composer) after the switch.
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
-        attempt(8); // ~1s of retries, then report whatever happened
+        attempt(3); // three tries, then report whatever happened
       });
     });
   };
@@ -111,10 +130,31 @@ export const createFocusKeeper = (deps = {}) => {
       deps.publish?.(`sessionCardsFocus=${outcome}`.slice(0, 160));
       return;
     }
-    window.setTimeout(() => attempt(tries - 1), 120);
+    window.setTimeout(() => attempt(tries - 1), 200);
   };
   const unsubscribe = deps.subscribe?.(apply);
   return { apply, attempt, stop: () => unsubscribe?.() };
 };
 
 export { reportDiagnostic };
+
+/**
+ * Hand the keyboard back to the conversation after this plugin opened a Session.
+ *
+ * Both the cover and the board open Sessions, and both used to leave the focus on the row or button
+ * that was clicked. Retry across the shell's re-render, and drop a button focus this plugin caused
+ * before trying.
+ */
+export const pullFocusToComposer = (delays = [0, 200, 600]) => {
+  for (const delay of delays) {
+    window.setTimeout(() => {
+      const active = document.activeElement;
+      const ours = active !== null && active !== undefined
+        && typeof HTMLElement !== 'undefined' && active instanceof HTMLElement
+        && active.tagName === 'BUTTON'
+        && active.closest('.dsc-root, .dsc-member-panel') !== null;
+      if (ours === true) active.blur();
+      if (focusComposer() !== true) focusConversation();
+    }, delay);
+  }
+};

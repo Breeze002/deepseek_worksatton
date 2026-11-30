@@ -15,7 +15,10 @@ import { Service } from '@deepseek-ai/cordis';
 import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { answerTextOf, buildBtwPrompt, buildMergeText, filterExistingChildren, rosterFromDescendants, BTW_TIMEOUT_MS, BTW_TIMEOUT_TEXT, childSessionDirNames, mayRemoveChildDir, sessionsRootPath } from './lib/btw.js';
 import { createArchivedReader, withoutArchived } from './lib/archived.js';
+import { readdir, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { commandSchema, newId, uiStatePatchSchema, uiStateSchema } from './lib/model.js';
 import { remoteInfo } from './lib/rpc.js';
 import { CardStore } from './lib/store.js';
@@ -328,6 +331,242 @@ export default class SessionCardsService extends TypertRemoteService {
       sessionId: created.sessionId,
     });
     return created.sessionId;
+  }
+
+  /** The side-question children recorded for later cleanup. */
+  async _btwRegistry() {
+    if (this._btwReg !== undefined) return this._btwReg;
+    const storage = this.ctx.get('storage');
+    const backend = storage?.backend?.get?.(this.config.backend ?? 'json');
+    if (backend?.kv === undefined) return null;
+    let unit;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      try {
+        unit = await backend.kv.open({ name: 'session_cards_btw', version: 1, tables: [], hasGlobal: true, layout: 'single' });
+        break;
+      } catch (error) {
+        if (String(error?.message ?? error).includes('already open') !== true) throw error;
+        await new Promise((settle) => setTimeout(settle, 250));
+      }
+    }
+    if (unit === undefined) return null;
+    const load = async () => {
+      try {
+        const raw = (await unit.loadAll()).global ?? {};
+        return Array.isArray(raw.children) ? raw.children.filter((entry) => typeof entry?.childId === 'string') : [];
+      } catch {
+        return [];
+      }
+    };
+    let children = await load();
+    this._btwReg = {
+      list: () => children,
+      add: async (childId) => {
+        children = [...children.filter((entry) => entry.childId !== childId), { childId, at: Date.now() }];
+        await unit.setGlobal({ children });
+      },
+      keep: async (keep) => {
+        children = keep;
+        await unit.setGlobal({ children });
+      },
+    };
+    return this._btwReg;
+  }
+
+  /**
+   * Remove one side question's child storage.
+   *
+   * Only the directory this call's child wrote is touched, and only when it was modified after the
+   * call started. A failure is logged and never fails the answer.
+   */
+  async _purgeBtwChild(childId, startedAt) {
+    const root = sessionsRootPath();
+    let slugs = [];
+    try {
+      slugs = (await readdir(root)).filter((name) => name.startsWith('--'));
+    } catch {
+      return 0;
+    }
+    let removed = 0;
+    for (const slug of slugs) {
+      for (const name of childSessionDirNames(childId)) {
+        const dir = join(root, slug, name);
+        const file = join(dir, 'session.v4.jsonl.zstd');
+        let info;
+        try {
+          info = await stat(file);
+        } catch {
+          continue;
+        }
+        const entry = { childId, dir, modifiedAt: info.mtimeMs };
+        if (mayRemoveChildDir(entry, childId, startedAt) !== true) continue;
+        try {
+          await rm(dir, { recursive: true, force: true });
+          removed += info.size;
+          bootLog(`btw cleanup: removed ${name} (${info.size} bytes)`);
+        } catch (failure) {
+          bootLog(`btw cleanup failed for ${name}: ${failure?.message ?? failure}`);
+        }
+      }
+    }
+    return removed;
+  }
+
+  /** Whether this child still owns a session directory anywhere under the sessions root. */
+  async _childDirExists(childId) {
+    const root = sessionsRootPath();
+    let slugs = [];
+    try {
+      slugs = (await readdir(root)).filter((name) => name.startsWith('--'));
+    } catch {
+      return false;
+    }
+    for (const slug of slugs) {
+      for (const name of childSessionDirNames(childId)) {
+        try {
+          await stat(join(root, slug, name, 'session.v4.jsonl.zstd'));
+          return true;
+        } catch {
+          /* keep looking */
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Bring one side thread into the main conversation.
+   *
+   * It is delivered as one ordinary queued user message through the Session Controller, so the main
+   * agent reads it on its next turn. There is no API for writing context that the agent reads without
+   * a turn, so this is the honest shape of "merge".
+   */
+  async btwMerge(request, signal) {
+    this._owner();
+    this._note('btwMerge');
+    const startedAt = Date.now();
+    const text = buildMergeText(request.turns);
+    if (text.length === 0) throw new Error('这条旁路还没有答案，没有可合入的内容');
+    const controller = this.ctx.get('sessionController');
+    if (typeof controller?.prompt !== 'function') throw new Error('这个 DSH 没有提供会话投递接口');
+    const result = await controller.prompt({
+      requestId: newId(),
+      sessionId: request.sessionId,
+      mode: 'queue',
+      content: [{ type: 'text', text }],
+    }, signal);
+    bootLog(`btw merged into ${request.sessionId.slice(0, 12)} (${text.length} chars, ${Math.round((Date.now() - startedAt) / 1000)}s)`);
+    return result;
+  }
+
+  /** Delete every recorded side-question child that still exists. */
+  async btwCleanup() {
+    this._owner();
+    this._note('btwCleanup');
+    const registry = await this._btwRegistry();
+    if (registry === null) return { removed: 0, bytes: 0 };
+    let removed = 0;
+    let bytes = 0;
+    const survivors = [];
+    for (const entry of registry.list()) {
+      const freed = await this._purgeBtwChild(entry.childId, entry.at);
+      if (freed > 0) {
+        removed += 1;
+        bytes += freed;
+        continue;
+      }
+      if (await this._childDirExists(entry.childId)) survivors.push(entry);
+    }
+    await registry.keep(survivors);
+    bootLog(`btw cleanup: removed ${removed}, ${survivors.length} still on disk, ${bytes} bytes freed`);
+    return { removed, bytes };
+  }
+
+  /**
+   * One side question, answered by a fork of that Session.
+   *
+   * The fork inherits the completed turns and the parent's preset — same context, same capabilities —
+   * and `delivery: 'caller'` keeps its answer out of the main session. The child is disposed when the
+   * answer is returned, so nothing accumulates.
+   */
+  async btw(request, signal) {
+    this._owner();
+    this._note('btw');
+    const subagents = this.ctx.get('subagents');
+    const agents = this.ctx.get('agents');
+    if (typeof subagents?.startActivation !== 'function' || typeof agents?.get !== 'function') {
+      throw new Error('这个 DSH 没有提供 subagent 服务');
+    }
+    const parent = agents.get(request.sessionId);
+    if (parent === undefined) throw new Error('这个会话当前不在运行；/btw 需要一个活动的会话');
+    let roster = [];
+    try {
+      const descendants = await subagents.listDescendants(request.sessionId, signal);
+      // A cleaned-up side question still has a catalog entry; do not offer names that are gone.
+      const reachable = await filterExistingChildren(descendants, (childId) => this._childDirExists(childId));
+      roster = rosterFromDescendants(reachable);
+    } catch {
+      /* the roster is a convenience: answer without it */
+    }
+    const started = Date.now();
+    const controller = new AbortController();
+    let timedOut = false;
+    const abort = () => controller.abort();
+    const timer = setTimeout(() => {
+      timedOut = true;
+      abort();
+    }, BTW_TIMEOUT_MS);
+    signal?.addEventListener?.('abort', abort, { once: true });
+    bootLog(`btw started (${String(request.question).length} chars${Array.isArray(request.history) && request.history.length > 0 ? `, ${request.history.length} earlier turns` : ''})`);
+    try {
+      let activation;
+      try {
+        activation = await subagents.startActivation({
+        provider: 'fork',
+        label: 'btw',
+        prompt: [{ type: 'text', text: buildBtwPrompt(request.question, roster, request.history) }],
+        parent,
+          signal: controller.signal,
+          delivery: 'caller',
+        });
+      } catch (failure) {
+        if (timedOut === true) throw new Error(BTW_TIMEOUT_TEXT);
+        throw failure;
+      }
+      const startedAt = started;
+      let answer = '(没有回答)';
+      try {
+        const result = await activation.result.catch((failure) => {
+          throw timedOut === true ? new Error(BTW_TIMEOUT_TEXT) : failure;
+        });
+        answer = answerTextOf(result) || '(没有回答)';
+        bootLog(`btw answered via ${activation.name ?? activation.childId} in ${Math.round((Date.now() - started) / 1000)}s`);
+      } finally {
+        await Promise.resolve(activation.dispose?.()).catch(() => {});
+        // The fork copied this conversation into its own log; remove it once the answer is in hand,
+        // so a side question does not leave megabytes behind.
+        try {
+          const childId = String(activation.childId);
+          // Archive first: the Host keeps its session list in memory, so deleting the storage alone
+          // leaves the child visible until a restart. Archiving hides it from the normal list now.
+          try {
+            await this.ctx.get('workspaceRegistry')?.archiveSession?.(childId);
+          } catch (archiveFailure) {
+            bootLog(`btw archive skipped: ${archiveFailure?.message ?? archiveFailure}`);
+          }
+          const registry = await this._btwRegistry();
+          await registry?.add?.(childId);
+          const freed = await this._purgeBtwChild(childId, startedAt);
+          if (freed > 0) await registry?.keep?.(registry.list().filter((entry) => entry.childId !== childId));
+        } catch (failure) {
+          bootLog(`btw cleanup skipped: ${failure?.message ?? failure}`);
+        }
+      }
+      return { answer, childId: String(activation.childId) };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener?.('abort', abort);
+    }
   }
 
   /** The plugin's own UI state: group order and each group's remembered member. */

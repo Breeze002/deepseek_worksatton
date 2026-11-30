@@ -4,6 +4,7 @@ import { NS } from '../constants.js';
 import { CSS } from '../styles.js';
 import { Btn, Icon, MemberRow, revealInScroller } from './parts.js';
 import { AddMemberForm, CreateGroupForm, Modal, NewSessionForm } from './dialogs.js';
+import { pullFocusToComposer } from '../focus-left.js';
 import { getCurrentShellSessionId, getGroupChat, groupMembersOf, markMemberSeen, memberStatus, newCommandId, noteMemberStatus, setFocus, useController, useControllerState, useFocus, useSessionIndex, useUnread, enterFocus, exitFocus } from '../state.js';
 
 const h = React.createElement;
@@ -232,7 +233,14 @@ function Board({ ctx, slotProps }) {
   const openSession = (member) => {
     const workspace = ctx.get('uiWorkspace');
     if (!workspace) return;
+    // Same as the cover: navigate first, then reveal the conversation, or the shell restores the board.
     workspace.openSession(member.sessionId);
+    const layout = ctx.get('layout');
+    for (const delay of [0, 120, 300]) {
+      window.setTimeout(() => layout?.selectPanel(null), delay);
+    }
+    // Clicking a row leaves the focus on it, so the caret had to be placed by hand.
+    pullFocusToComposer();
   };
 
   const removeMember = async () => {
@@ -376,6 +384,8 @@ function Board({ ctx, slotProps }) {
                       onSelect: (target) => {
                         markMemberSeen(target.id);
                         setFocus({ memberId: target.id });
+                        // A click on a row is a request to see that conversation, not just to mark it.
+                        openSession(target);
                       },
                       onOpen: (target) => {
                         markMemberSeen(target.id);

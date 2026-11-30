@@ -1,0 +1,42 @@
+import { chromium } from 'playwright';
+const url = process.argv[2];
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await page.addInitScript(() => {
+  if (typeof Promise.withResolvers !== 'function') Promise.withResolvers = () => { let r, j; const promise = new Promise((a, b) => { r = a; j = b; }); return { promise, resolve: r, reject: j }; };
+  if (typeof AbortSignal.any !== 'function') AbortSignal.any = (s) => { const c = new AbortController(); const a = () => c.abort(); for (const x of s) { if (x.aborted) { a(); break; } x.addEventListener('abort', a, { once: true }); } return c.signal; };
+});
+const press = (code, key, extra = {}) => page.evaluate(({ c, k, e }) => {
+  window.dispatchEvent(new KeyboardEvent('keydown', { code: c, key: k, bubbles: true, ...e }));
+}, { c: code, k: key, e: extra });
+const snap = () => page.evaluate(() => ({
+  panel: document.querySelector('.dsc-btw') !== null,
+  threads: document.querySelectorAll('.dsc-btw-item').length,
+  answers: [...document.querySelectorAll('.dsc-btw-answer')].map((n) => (n.textContent ?? '').slice(0, 12)),
+  current: window.__sessionCards?.currentSessionId?.() ?? null,
+}));
+try {
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__sessionCards !== undefined, undefined, { timeout: 60000 });
+  await page.waitForTimeout(5000);
+  await press('Digit1', '1', { altKey: true });
+  await page.waitForTimeout(2000);
+  await press('KeyB', 'b', { ctrlKey: true, altKey: true });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => {
+    const input = document.querySelector('.dsc-btw-input');
+    const setValue = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+    setValue.call(input, '只回两个字：记住了');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(25000);
+  const before = await snap();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__sessionCards !== undefined, undefined, { timeout: 60000 });
+  await page.waitForTimeout(6000);
+  const after = await snap();
+  console.log('BEFORE', JSON.stringify(before));
+  console.log('AFTER ', JSON.stringify(after));
+  console.log('VERDICT', after.threads === before.threads && before.threads > 0 ? 'side answers survive a reload ✓' : 'side answers were lost ✗');
+} finally { await browser.close(); }

@@ -1,3 +1,4 @@
+import React from 'react';
 /**
  * Client half of the session card board.
  *
@@ -13,7 +14,6 @@
  *
  * M2 scope: groups and members. Task dispatch and per-card execution state arrive in M3.
  */
-import React from 'react';
 import { remoteInfo } from '../../lib/rpc.js';
 
 const h = React.createElement;
@@ -31,6 +31,18 @@ const zh = {
   noWorkspace: '没有可用工作区',
   pickWorkspace: '选择工作区',
   unnamed: '未命名',
+  btwDrop: '清掉这条',
+  btwTitle: '顺便一问（旁路，不打扰主会话）',
+  btwHint: '快捷键打开 · Enter 提问 · Esc 关闭',
+  btwPlaceholder: '想问什么？它会继承当前上下文作答，但不会写进主会话',
+  btwAsking: '在主会话旁边思考中…',
+  btwAsk: '提问',
+  btwFollowUp: '追问',
+  btwFollowUpHint: 'Ctrl+↑↓ 选卡片 · Enter 追问 · m 合入主会话 · Ctrl+D 删除 · Esc 退出',
+  btwFollowUpPlaceholder: '追问这条旁路…',
+  btwMerged: '已合入主会话',
+  btwMergeConfirm: '再按一次 m 确认合入主会话',
+  btwClose: '关闭',
   moveGroupUp: '上移这个群',
   moveGroupDown: '下移这个群',
   groupSwitchHint: 'Ctrl+Shift+数字 切换群组',
@@ -92,6 +104,18 @@ const en = {
   noWorkspace: 'No workspace available',
   pickWorkspace: 'Pick a workspace',
   unnamed: 'Untitled',
+  btwDrop: 'Discard',
+  btwTitle: 'By the way (side question)',
+  btwHint: 'Opened by shortcut · Enter asks · Esc closes',
+  btwPlaceholder: 'What do you want to ask? It inherits this context and never writes into the session',
+  btwAsking: 'Thinking beside the session…',
+  btwAsk: 'Ask',
+  btwFollowUp: 'Follow up',
+  btwFollowUpHint: 'Ctrl+↑↓ selects · Enter follows up · m merges · Ctrl+D removes · Esc leaves',
+  btwFollowUpPlaceholder: 'Follow up on this thread…',
+  btwMerged: 'Merged into the conversation',
+  btwMergeConfirm: 'Press m again to merge',
+  btwClose: 'Close',
   moveGroupUp: 'Move this group up',
   moveGroupDown: 'Move this group down',
   groupSwitchHint: 'Ctrl+Shift+digit switches group',
@@ -154,9 +178,10 @@ import { PanelBoundary, createPublisher, setReportDiagnostic } from './diagnosti
 export { MARKER_SLOT } from './diagnostics.js';
 import { activeGroupHasSession, Controller, currentSessionIdOf, describeFollow, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
 import { createKeyboardLayer } from './keyboard.js';
+import { BtwOverlay } from './btw.js';
 import { createReadingMemory } from './reading.js';
 import { createGroupChat } from './chat.js';
-import { createFocusKeeper } from './focus-left.js';
+import { createFocusKeeper, pullFocusToComposer } from './focus-left.js';
 import { createMemberMentionSource } from './mention.js';
 
 export const inject = ['slots', 'locale', 'remote'];
@@ -183,6 +208,20 @@ export async function apply(ctx) {
       (slotProps) => h(PanelBoundary, null, h(Board, { ctx, slotProps })),
     ),
   );
+  // The side question renders from a slot that exists whenever a conversation is open — the `main`
+  // surface only mounts while the board is shown, which is exactly when it is not needed.
+  ctx.slots.inject('conversation.input.overlay', () =>
+    ctx.slots.register(
+      { name: 'conversation.input.overlay', id: `${PANEL_ID}-btw`, locale: NS },
+      () => h(BtwOverlay, {
+        t,
+        ask: (request) => getController().btw(request),
+        merge: (request) => getController().btwMerge(request),
+        sessionIdOf: () => getCurrentShellSessionId(),
+      }),
+    ),
+  );
+
   ctx.slots.inject('sidebar.panellist', () =>
     ctx.slots.register(
       { name: 'sidebar.panellist', id: PANEL_ID, order: 11, locale: NS, label: () => t('title') },
@@ -375,8 +414,18 @@ export async function apply(ctx) {
       return;
     }
     workspace.openSession(member.sessionId);
+    // Reveal the conversation *after* the navigation: selecting the panel first was undone by the
+    // shell restoring the panel it had for the new Session, which put the board back in front.
+    const layout = ctx.get('layout');
+    for (const delay of [0, 120, 300]) {
+      window.setTimeout(() => layout?.selectPanel(null), delay);
+    }
     publish(`sessionCardsOpened=${member.alias}`);
+    // A click on a row leaves the focus on our own button; opening a member always hands the
+    // keyboard back to the conversation (the board has its own copy of this, see view/board.js).
+    pullFocusToComposer();
   };
+
   const enterFocusImpl = (options) => {
     keysStoodDown = false;
     setFocus({ on: true });

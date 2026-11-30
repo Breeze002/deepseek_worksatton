@@ -409,6 +409,14 @@ const context = {
         ? { ok: false, error: new Error('aborted') }
         : { ok: true, value: 'session-chat' }),
       uiState: async () => ({ ok: true, value: { groupOrder: [], lastMember: {} } }),
+      btw: async ({ question, history }) => {
+        globalThis.__btwCalls = [...(globalThis.__btwCalls ?? []), { question, history: history ?? null }];
+        return { ok: true, value: { answer: `A:${question}`, childId: 'probe-child' } };
+      },
+      btwMerge: async ({ turns }) => {
+        globalThis.__btwMerges = [...(globalThis.__btwMerges ?? []), turns];
+        return { ok: true, value: { accepted: true } };
+      },
       setUiState: async (patch) => ({
         ok: true,
         value: { groupOrder: patch?.groupOrder ?? [], lastMember: patch?.lastMember ?? {} },
@@ -1729,6 +1737,148 @@ await tick(120);
 check('Ctrl+Shift+1 goes back to the first group in the order', opened.at(-1) === 'session-aaa', JSON.stringify(opened));
 BOARD.groups.pop();
 
+
+console.log('btw: a side question opens beside the Session, and closes on Escape');
+// The overlay rides in this plugin's `main` registration, which has to be mounted at this point.
+const btwEntry = registered.find((entry) => entry.name === 'conversation.input.overlay');
+const btwHost = document.createElement('div');
+document.body.appendChild(btwHost);
+const btwRoot = createRoot(btwHost);
+await React.act(async () => {
+  btwRoot.render(React.createElement(btwEntry.component, slotProps));
+});
+await tick(80);
+key(document.body, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true });
+await tick(120);
+let btw = btwHost.querySelector('.dsc-btw');
+check('Ctrl+Alt+B opens the side-question overlay', btw !== null);
+const btwInput = btw === null ? null : btw.querySelector('.dsc-btw-input');
+if (btwInput !== null) {
+  const setValue = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+  await React.act(async () => {
+    setValue.call(btwInput, '现在状态如何？');
+    btwInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  await tick(40);
+  await React.act(async () => {
+    btwInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+  });
+  await tick(120);
+  btw = btwHost.querySelector('.dsc-btw');
+  const answer = btw === null ? null : btw.querySelector('.dsc-btw-answer');
+  check('the fork answers inside the overlay', answer !== null && answer.textContent === 'A:现在状态如何？', answer === null ? 'no answer' : answer.textContent);
+  await React.act(async () => {
+    (btw ?? document.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+  });
+  await tick(60);
+  check('Escape closes it again', btwHost.querySelector('.dsc-btw') === null);
+  // Several side questions may run together: a second ask appends, it does not replace.
+  key(document.body, { key: 'b', code: 'KeyB', ctrlKey: true, altKey: true });
+  await tick(80);
+  const askTwo = async (text) => {
+    const input = btwHost.querySelector('.dsc-btw-input');
+    if (input === null) return;
+    await React.act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setValue.call(input, text);
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await tick(30);
+    await React.act(async () => {
+      input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await tick(100);
+  };
+  await askTwo('第一个问题');
+  await askTwo('第二个问题');
+  const items = [...btwHost.querySelectorAll('.dsc-btw-item')];
+  // The first answer from earlier in this test is still listed: closing keeps the history.
+  check('side questions accumulate instead of replacing each other', items.length === 3, String(items.length));
+  check(
+    'each keeps its own answer',
+    items.length === 3 && items.every((item) => item.querySelector('.dsc-btw-answer') !== null),
+    items.map((item) => item.querySelector('.dsc-btw-answer')?.textContent ?? 'none').join(' | '),
+  );
+  // The panel belongs to the Session that opened it, whichever one that is.
+  const owner = btwHost.querySelector('.dsc-btw-root')?.getAttribute('data-btw-session') ?? null;
+  check('the panel names the Session that owns it', typeof owner === 'string' && owner.length > 0, String(owner));
+  await React.act(async () => {
+    publishSessions({ 'session-elsewhere': { id: 'session-elsewhere', retainedBy: { mainView: 1 } } });
+  });
+  await tick(80);
+  check('the side-question panel does not follow to another Session', btwHost.querySelector('.dsc-btw') === null);
+  await React.act(async () => {
+    publishSessions({ [owner]: { id: owner, retainedBy: { mainView: 1 }, running: true } });
+  });
+  await tick(80);
+  const backAgain = btwHost.querySelector('.dsc-btw');
+  check(
+    'and coming back restores it with its own questions',
+    backAgain !== null && backAgain.querySelectorAll('.dsc-btw-item').length === 3,
+    backAgain === null ? 'no panel' : 'items=' + backAgain.querySelectorAll('.dsc-btw-item').length,
+  );
+  check(
+    'restoring the panel does not take the caret',
+    document.activeElement !== backAgain?.querySelector('.dsc-btw-input'),
+    backAgain?.querySelector('.dsc-btw-input') === document.activeElement ? 'textarea focused' : 'caret left alone',
+  );
+
+  // Follow-up: selecting a thread and asking again appends a turn, with that thread's history.
+  const firstItem = btwHost.querySelector('.dsc-btw-item');
+  await React.act(async () => {
+    firstItem?.click();
+  });
+  await tick(60);
+  globalThis.__btwCalls = [];
+  const followInput = btwHost.querySelector('.dsc-btw-input');
+  if (followInput !== null) {
+    await React.act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setValue.call(followInput, '接着问一句');
+      followInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await tick(30);
+    await React.act(async () => {
+      followInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await tick(120);
+  }
+  const followItem = btwHost.querySelector('.dsc-btw-item');
+  check(
+    'a follow-up appends a turn to the selected thread',
+    followItem !== null && followItem.querySelectorAll('.dsc-btw-turn').length === 2,
+    String(followItem?.querySelectorAll('.dsc-btw-turn').length),
+  );
+  check(
+    'and the follow-up carries that thread history only',
+    globalThis.__btwCalls.length === 1 && Array.isArray(globalThis.__btwCalls[0].history) && globalThis.__btwCalls[0].history.length >= 1,
+    JSON.stringify(globalThis.__btwCalls.map((call) => (call.history ?? []).length)),
+  );
+
+  // Merge: m twice on the selected thread sends one record to the main conversation.
+  // (The follow-up left its thread selected; clicking again would toggle the selection off.)
+  const overlayBox = btwHost.querySelector('.dsc-btw');
+  check('the followed-up thread is still the selected one', btwHost.querySelector('.dsc-btw-item.is-selected') !== null);
+  globalThis.__btwMerges = [];
+  await React.act(async () => {
+    overlayBox?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'm', code: 'KeyM', bubbles: true }));
+  });
+  await tick(40);
+  await React.act(async () => {
+    overlayBox?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'm', code: 'KeyM', bubbles: true }));
+  });
+  await tick(120);
+  check(
+    'the second m merges the thread into the conversation',
+    (globalThis.__btwMerges ?? []).length === 1 && globalThis.__btwMerges[0].length === 2,
+    JSON.stringify((globalThis.__btwMerges ?? []).map((turns) => turns.length)),
+  );
+  check('and the thread is marked as merged', [...btwHost.querySelectorAll('.dsc-btw-item')].some((item) => item.getAttribute('data-btw-merged') === 'true'));
+  await React.act(async () => {
+    btwRoot.unmount();
+  });
+  btwHost.remove();
+}
 
 /* ------------------------------------------------------------------ result ------------------ */
 

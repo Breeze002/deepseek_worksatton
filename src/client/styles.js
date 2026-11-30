@@ -99,6 +99,28 @@ export const CSS = [
   '.dsc-member-panel .dsc-row:hover .dsc-row-actions,.dsc-member-panel .dsc-row:focus-within .dsc-row-actions{display:inline-flex}',
   '.dsc-member-panel .dsc-row-main{padding-right:6px}',
   '.dsc-member-panel .dsc-row-alias{max-width:none}',
+  '.dsc-btw-root{display:inline-flex}',
+  '.dsc-btw-list{display:flex;flex-direction:column;gap:10px;max-height:320px;overflow:auto}',
+  '.dsc-btw-item{border-top:.5px solid var(--dsw-alias-border-l2,GrayText);padding-top:8px}',
+  '.dsc-btw-item.is-selected{border-radius:8px;outline:1.5px solid var(--dsw-alias-state-business-primary,Highlight);outline-offset:4px}',
+  '.dsc-btw-turn{margin-bottom:6px}',
+  '.dsc-btw-q{font-size:12px;font-weight:600;margin-bottom:4px}',
+  '.dsc-btw-item-foot{display:flex;justify-content:flex-end}',
+  '.dsc-btw{position:fixed;right:24px;bottom:96px;z-index:60;width:min(460px,calc(100vw - 48px));'
+    + 'display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:12px;'
+    + 'background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 12px 32px rgba(0,0,0,.28);'
+    + 'border:.5px solid var(--dsw-alias-border-l2,GrayText)}',
+  '.dsc-btw-head{display:flex;align-items:baseline;gap:8px}',
+  '.dsc-btw-title{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,CanvasText)}',
+  '.dsc-btw-hint{font-size:11px;color:var(--dsw-alias-label-caption,GrayText)}',
+  '.dsc-btw-input{width:100%;box-sizing:border-box;resize:vertical;min-height:56px;padding:8px 10px;'
+    + 'border-radius:8px;border:.5px solid var(--dsw-alias-border-l2,GrayText);'
+    + 'background:var(--dsw-alias-bg-module-platform,Field);color:var(--dsw-alias-label-primary,CanvasText);font:inherit}',
+  '.dsc-btw-state{font-size:12px;color:var(--dsw-alias-label-tertiary,GrayText);margin:0}',
+  '.dsc-btw-answer{max-height:260px;overflow:auto;margin:0;padding:10px;border-radius:8px;'
+    + 'white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.6;'
+    + 'background:var(--dsw-alias-bg-module-platform,Field);color:var(--dsw-alias-label-primary,CanvasText)}',
+  '.dsc-btw-foot{display:flex;gap:8px;justify-content:flex-end}',
   '.dsc-mp-order{flex:none;border:0;background:transparent;color:var(--dsw-alias-label-caption,GrayText);font-size:9px;'
     + 'line-height:1;padding:3px 4px;border-radius:4px;cursor:pointer}',
   '.dsc-mp-order:hover{background:var(--dsw-alias-bg-hover,rgba(127,127,127,.14));color:var(--dsw-alias-label-primary,CanvasText)}',

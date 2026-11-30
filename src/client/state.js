@@ -83,6 +83,61 @@ class Controller {
     }
   }
 
+  /**
+   * One side question answered by a fork of this Session.
+   *
+   * It gets its own cancellation, not the controller lifetime: a fork reads the whole conversation and
+   * takes a while, and tying it to the surface's signal aborted it whenever the UI moved.
+   */
+  async btw(request) {
+    const controller = new AbortController();
+    let expired = false;
+    const timer = setTimeout(() => {
+      expired = true;
+      controller.abort();
+    }, 620000);
+    try {
+      const result = await this.remote.btw(request, controller.signal);
+      if (!result.ok) throw result.error;
+      return result.value;
+    } catch (failure) {
+      // The transport says "aborted" for a timeout and for a reconnect alike; name the real one.
+      if (expired === true) throw new Error('旁路超过 10 分钟没有完成，已取消');
+      const message = failure instanceof Error ? failure.message : String(failure);
+      if (/abort/i.test(message)) throw new Error('旁路调用被中断（页面重连或刷新），可以重试');
+      throw failure;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Merge one side thread into this Session's conversation.
+   *
+   * Its own cancellation, for the same reason as `btw`: delivery resumes the Session and can take a
+   * while, and the surface's lifetime signal aborted it whenever the panel re-rendered.
+   */
+  async btwMerge(request) {
+    const controller = new AbortController();
+    let expired = false;
+    const timer = setTimeout(() => {
+      expired = true;
+      controller.abort();
+    }, 180000);
+    try {
+      const result = await this.remote.btwMerge(request, controller.signal);
+      if (!result.ok) throw result.error;
+      return result.value;
+    } catch (failure) {
+      if (expired === true) throw new Error('合入超时（3 分钟），已取消，可以重试');
+      const message = failure instanceof Error ? failure.message : String(failure);
+      if (/abort/i.test(message)) throw new Error('合入被中断（页面重连或刷新），可以重试');
+      throw failure;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** The plugin's own view state (group order, remembered members), kept Host side. */
   async uiState() {
     const result = await this.remote.uiState({}, this.life.signal);

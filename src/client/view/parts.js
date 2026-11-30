@@ -65,7 +65,12 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
   const initial = (member.alias ?? '?').trim().slice(0, 1).toUpperCase();
   return h(
     'div',
-    { className: `dsc-row${active ? ' is-active' : ''}` },
+    {
+      className: `dsc-row${active ? ' is-active' : ''}`,
+      // Clicking a row must not move the keyboard focus: the caret belongs to the conversation, and
+      // taking it here is what forced the reader to click the input again afterwards.
+      onMouseDown: (event) => event.preventDefault(),
+    },
     h(
       'button',
       {

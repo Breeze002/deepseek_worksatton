@@ -1,5 +1,6 @@
 /** The window keyboard layer. */
 import { focusState, getCurrentShellSessionId, getGroupChat, groupMembersOf, latestBoardState, memberOfSession, lastMemberOf, noteGroupSwitch, noteReadingGesture, orderedGroups, rememberMember, setActiveGroup, setFocus, exitFocus, enterFocus, openMember, popSessionHistory, stepMember } from './state.js';
+import { openBtw } from './btw.js';
 import { revealInScroller } from './view/parts.js';
 
 /**
@@ -83,6 +84,26 @@ export function createKeyboardLayer(ctx, deps) {
         return;
       }
       openMember(target);
+    };
+
+    /**
+     * One side question, answered off this Session — keyboard only.
+     *
+     * Several chords are accepted on purpose: a bare Alt chord is often consumed before the page sees
+     * it, and which ones survive depends on the desktop. The marker records what actually arrived, so
+     * a key that never reaches the page is visible instead of guessed at.
+     */
+    const onBtwKey = (event) => {
+      if (event.code !== 'KeyB' || event.metaKey === true) return;
+      const combo = `${event.ctrlKey ? 'Ctrl+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey ? 'Shift+' : ''}B`;
+      const accepted = (event.ctrlKey === true && event.altKey === true)
+        || (event.altKey === true && event.shiftKey === true)
+        || (event.ctrlKey === true && event.shiftKey === true);
+      if (accepted !== true) return;
+      publish(`sessionCardsBtwKey=${combo}:open`.slice(0, 120));
+      event.preventDefault();
+      event.stopPropagation();
+      openBtw(getCurrentShellSessionId());
     };
 
     const onGroupKey = (event) => {
@@ -617,6 +638,19 @@ export function createKeyboardLayer(ctx, deps) {
       }
       return cards[cards.length - 1] ?? null;
     };
+    /**
+     * Claim a key for this layer.
+     *
+     * The layer may end up registered more than once (a re-apply, two mounts); without a claim the
+     * same arrow moves the card cursor in every copy, which reads as "one press skips several
+     * options". The flag rides on the event itself, so every copy sees the same decision.
+     */
+    const claim = (event) => {
+      if (event.__dscClaimed === true) return false;
+      event.__dscClaimed = true;
+      return true;
+    };
+
     const onQuestionKey = (event) => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
       const card = pendingCard();
@@ -626,9 +660,11 @@ export function createKeyboardLayer(ctx, deps) {
       watchCursor(card);
       const probeBlocks = questionBlocks(card);
       trace(`?${event.code.replace('Arrow', '')}:cur=${questionCursor.block}.${questionCursor.index}:mk${marks}:pt${paints}:b${probeBlocks.length}:o${probeBlocks.map((block) => block.options.length).join('.')}:t${probeBlocks.map((block) => block.targets.length).join('.')}:a${document.activeElement?.tagName ?? '-'}`);
+      if (claim(event) !== true) return;
       const active = document.activeElement;
       const field = editableField(active);
       const inCardField = field !== null && card.contains(field);
+
       const isArrow = event.code === 'ArrowUp' || event.code === 'ArrowDown'
         || event.code === 'ArrowLeft' || event.code === 'ArrowRight';
       if (!inCardField && field !== null) {
@@ -776,6 +812,16 @@ export function createKeyboardLayer(ctx, deps) {
           : (index + step + usable[block]) % usable[block];
         const target = blocks[block].targets[nextIndex];
         if (target === undefined) return;
+        // A real key may already have been handled by the shell's own card, which moves its focus to
+        // exactly the option this layer would move to. Stepping again then skips one, so adopt that
+        // position instead. Synthetic events (tests, probes) never take this path.
+        if (event.isTrusted === true && document.activeElement === target) {
+          questionCursor = { key, block, index: nextIndex };
+          markCursor(target);
+          revealInScroller(target);
+          publish(`sessionCardsQ=${event.code}:adopted:i${nextIndex + 1}`);
+          return;
+        }
         settle(target, block, nextIndex, 'follow');
         return;
       }
@@ -833,6 +879,7 @@ export function createKeyboardLayer(ctx, deps) {
 
     ctx.effect(() => {
       const target = window;
+      target.addEventListener('keydown', onBtwKey, true);
       target.addEventListener('keydown', onGroupKey, true);
       target.addEventListener('keydown', onMemberKey, true);
       target.addEventListener('keydown', onQuestionKey, true);
@@ -844,6 +891,7 @@ export function createKeyboardLayer(ctx, deps) {
       target.addEventListener('pointermove', onPointerMove, { passive: true });
       return () => {
         stopScrollLoop();
+        target.removeEventListener('keydown', onBtwKey, true);
         target.removeEventListener('keydown', onGroupKey, true);
         target.removeEventListener('keydown', onMemberKey, true);
         target.removeEventListener('keydown', onQuestionKey, true);

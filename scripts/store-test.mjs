@@ -7,6 +7,7 @@
  */
 import { CardStore } from '../lib/store.js';
 import { archivedIdsOf, withoutArchived, createArchivedReader } from '../lib/archived.js';
+import { answerTextOf, buildBtwPrompt, childSessionDirNames, filterExistingChildren, mayRemoveChildDir, rosterFromDescendants, sessionsRootPath } from '../lib/btw.js';
 import { newId } from '../lib/model.js';
 
 let passed = 0;
@@ -140,5 +141,58 @@ check('rows of archived sessions are dropped', kept.length === 1 && kept[0].sess
 check('with no archived ids every row survives', withoutArchived(rows, new Set()).length === 3);
 const missing = createArchivedReader({ path: '/nonexistent/workspace.json' });
 check('an unreadable store filters nothing', (await missing.read()).size === 0);
+
+/* ------------------------------------------------------------------ btw --------------------- */
+
+console.log('btw prompt and answer');
+const btwPrompt = buildBtwPrompt('状态如何？', [{ name: 'agent-1', kind: 'continuable' }]);
+check('the side question prompt carries the question', btwPrompt.includes('状态如何？'));
+check('and the subagent roster', btwPrompt.includes('agent-1') && btwPrompt.includes('continuable'));
+check('and the read-only rule', btwPrompt.includes('只读作答'));
+check('an empty roster says so', buildBtwPrompt('q', []).includes('没有其他子 agent'));
+check(
+  'content blocks flatten to text',
+  answerTextOf([{ type: 'text', text: 'line one' }, { type: 'text', text: 'line two' }]) === 'line one\nline two',
+  JSON.stringify(answerTextOf([{ type: 'text', text: 'a' }])),
+);
+check('a plain string passes through', answerTextOf('done') === 'done');
+check(
+  'a reasoning block is not part of the answer',
+  answerTextOf([
+    { type: 'reasoning', text: '内部思考：先看这里…' },
+    { type: 'text', text: '答案：可以。' },
+  ]) === '答案：可以。',
+  JSON.stringify(answerTextOf([{ type: 'reasoning', text: 'x' }, { type: 'text', text: 'y' }])),
+);
+check(
+  'a result object keeps only its answer text',
+  answerTextOf({ output: [{ type: 'thinking', text: 'hmm' }, { type: 'text', text: 'ok' }] }) === 'ok',
+);
+check('the prompt forbids decorative marks', buildBtwPrompt('q', []).includes('不要复述历史'));
+const roster = rosterFromDescendants([
+  { kind: 'child', id: 'aaaaaaaa-1', name: 'agent-4', mode: 'continuable' },
+  { kind: 'child', id: 'bbbbbbbb-2', mode: 'one-shot', label: 'labelled' },
+  { kind: 'child', id: 'cccccccc-3' },
+  { kind: 'child', id: 'aaaaaaaa-1', name: 'agent-4' },
+  { kind: 'diagnostic', id: 'dddddddd-4', reason: 'corrupt' },
+]);
+const alive = await filterExistingChildren([
+  { kind: 'child', id: 'alive-1', name: 'keep' },
+  { kind: 'child', id: 'gone-2', name: 'drop' },
+  { kind: 'child', id: 'ext-3', name: 'external', mode: 'external' },
+  { kind: 'diagnostic', id: 'diag-4', reason: 'corrupt' },
+], async (id) => id === 'alive-1');
+check('children whose storage is gone leave the roster', alive.length === 2 && alive[0].name === 'keep', JSON.stringify(alive.map((row) => row.id)));
+check('external children are kept', alive[1].id === 'ext-3');
+check('the roster keeps real names', roster[0].name === 'agent-4');
+check('a nameless child falls back to its session id', roster[1].name === 'labelled' && roster[2].name === 'session-cccccccc', JSON.stringify(roster.map((e) => e.name)));
+check('duplicates and diagnostics are dropped', roster.length === 3, JSON.stringify(roster));
+check('a child may live under both directory names', JSON.stringify(childSessionDirNames('abc')) === '["session-abc","abc"]');
+check('the sessions root follows DSH_HOME', sessionsRootPath({ DSH_HOME: '/tmp/dsh' }) === '/tmp/dsh/sessions');
+const start = 1_000_000;
+check('the directory of this child is removable', mayRemoveChildDir({ childId: 'abc', dir: '/s/--x--/session-abc', modifiedAt: start + 10 }, 'abc', start) === true);
+check('another child is not', mayRemoveChildDir({ childId: 'def', dir: '/s/--x--/session-def', modifiedAt: start + 10 }, 'abc', start) === false);
+check('an unrelated directory is not', mayRemoveChildDir({ childId: 'abc', dir: '/s/--x--/other', modifiedAt: start + 10 }, 'abc', start) === false);
+check('a directory older than the call is not', mayRemoveChildDir({ childId: 'abc', dir: '/s/--x--/session-abc', modifiedAt: start - 60_000 }, 'abc', start) === false);
 
 console.log(`PASS: ${passed} store checks passed`);
