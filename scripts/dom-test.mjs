@@ -598,6 +598,38 @@ check(
 );
 check('the first row cannot move up', firstRow?.querySelector('button[title="moveUp"]')?.disabled === true);
 
+const aliasBefore = firstRow?.querySelector('.dsc-row-alias')?.textContent ?? '';
+const renameButton = firstRow?.querySelector('button[title="rename"]');
+check('rows offer a rename control', renameButton !== null);
+const asked = [];
+window.prompt = (message, initial) => {
+  asked.push({ message, initial });
+  return '改名后';
+};
+const countBeforeRename = commands.length;
+await React.act(async () => {
+  renameButton?.click();
+});
+const rename = commands.at(-1);
+check(
+  'the rename control asks for the new name and submits it',
+  commands.length === countBeforeRename + 1 && rename?.action === 'renameMember' && rename?.memberId === 'm1' && rename?.alias === '改名后',
+  JSON.stringify(rename),
+);
+check('the prompt starts from the current name', asked.at(-1)?.initial === aliasBefore, `${asked.at(-1)?.initial} vs ${aliasBefore}`);
+window.prompt = () => null;
+const countBeforeCancel = commands.length;
+await React.act(async () => {
+  renameButton?.click();
+});
+check('cancelling the prompt sends nothing', commands.length === countBeforeCancel, String(commands.length - countBeforeCancel));
+window.prompt = () => '   ';
+await React.act(async () => {
+  renameButton?.click();
+});
+check('a blank name sends nothing', commands.length === countBeforeCancel, String(commands.length - countBeforeCancel));
+check('the first row cannot move up', firstRow?.querySelector('button[title="moveUp"]')?.disabled === true);
+
 console.log('board: member rows show what each member is doing');
 const rowOf = (alias) => [...panel.querySelectorAll('.dsc-row')].find((row) => row.textContent.includes(alias));
 const badgeOf = (alias) => rowOf(alias)?.querySelector('.dsc-badge');

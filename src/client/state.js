@@ -139,6 +139,27 @@ class Controller {
   }
 
   /** The plugin's own view state (group order, remembered members), kept Host side. */
+  /** Archive the Session the finished `/clear` replaced. */
+  async finishClear() {
+    const result = await this.remote.finishClear({}, this.life.signal);
+    if (!result.ok) throw result.error;
+    return result.value;
+  }
+
+  /** What a `/clear` asked for: the Session to replace and the settings to keep. */
+  async takeClearPlan() {
+    const result = await this.remote.takeClearPlan({}, this.life.signal);
+    if (!result.ok) throw result.error;
+    return result.value;
+  }
+
+  /** Put the replaced Session's model onto the Client-created blank Session. */
+  async applyClearModel(sessionId) {
+    const result = await this.remote.applyClearModel({ sessionId }, this.life.signal);
+    if (!result.ok) throw result.error;
+    return result.value;
+  }
+
   async uiState() {
     const result = await this.remote.uiState({}, this.life.signal);
     if (!result.ok) throw result.error;
@@ -461,6 +482,7 @@ let navActions = {
   exitFocus: () => {},
   openMember: () => {},
   persistUi: () => {},
+  renameMember: () => {},
 };
 export const setNavActions = (actions) => {
   navActions = actions;
@@ -503,6 +525,8 @@ export const rememberMember = (groupId, memberId) => {
   publishUi(next);
   navActions.persistUi({ lastMember: next.lastMember });
 };
+export const renameMember = (groupId, memberId, alias) => navActions.renameMember(groupId, memberId, alias);
+
 export const moveGroup = (groupId, delta) => {
   const current = orderedGroups(latestBoardState).map((group) => group.id);
   const from = current.indexOf(groupId);

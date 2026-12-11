@@ -43,6 +43,8 @@ const zh = {
   btwMerged: '已合入主会话',
   btwMergeConfirm: '再按一次 m 确认合入主会话',
   btwClose: '关闭',
+  rename: '重命名',
+  renamePrompt: '给这个成员起个新名字',
   moveGroupUp: '上移这个群',
   moveGroupDown: '下移这个群',
   groupSwitchHint: 'Ctrl+Shift+数字 切换群组',
@@ -116,6 +118,8 @@ const en = {
   btwMerged: 'Merged into the conversation',
   btwMergeConfirm: 'Press m again to merge',
   btwClose: 'Close',
+  rename: 'Rename',
+  renamePrompt: 'New name for this member',
   moveGroupUp: 'Move this group up',
   moveGroupDown: 'Move this group down',
   groupSwitchHint: 'Ctrl+Shift+digit switches group',
@@ -183,6 +187,7 @@ import { createReadingMemory } from './reading.js';
 import { createGroupChat } from './chat.js';
 import { createFocusKeeper, pullFocusToComposer } from './focus-left.js';
 import { createMemberMentionSource } from './mention.js';
+import { membershipTransfer } from '../../lib/clear.js';
 
 export const inject = ['slots', 'locale', 'remote'];
 
@@ -262,18 +267,122 @@ export async function apply(ctx) {
     sessionList ??= ctx.get('sessions')?.list;
     if (sessionList === undefined || sessionList === null) return;
     const snapshot = sessionList.getSnapshot();
-    if (snapshot === lastSnapshot) return; // the store hands out a new object per change
+    if (snapshot === lastSnapshot) {
+      // The list may be unchanged while a /clear plan waits for this client.
+      void checkClearedSession();
+      return;
+    }
     lastSnapshot = snapshot;
     const byId = snapshot?.byId ?? {};
     setSessionIndex(byId);
     setCurrentShellSessionId(currentSessionIdOf(byId));
+    void checkClearedSession();
   };
-  try {
-    syncSessions();
-  } catch (failure) {
-    publish(`sessionCardsSessionIndexError=${failure instanceof Error ? failure.message : String(failure)}`);
-  }
-  // Pick the service up whenever it appears, and sync once as soon as it does.
+
+  let clearedCheckAt = 0;
+
+  /**
+   * `/clear` moves the view from the Client, using the shell's own creation path.
+   *
+   * A Session created on the Host and opened by id lands on the shell's draft page ("choose a
+   * workspace", default preset, no caret), so the blank conversation is created here instead — the
+   * same route the sidebar's "New session in …" action takes.
+   */
+  const runClear = async (plan) => {
+    const sessions = ctx.get('sessions');
+    const controller = getController();
+    if (sessions?.create === undefined || controller === null || controller === undefined) return;
+    // A group chat is not a member Session: clearing it would archive the chat itself.
+    const membership = membershipTransfer(latestBoardState?.data?.groups, plan.source, '');
+    if (membership?.kind === 'chat') {
+      publish('sessionCardsClearRefused=group-chat');
+      return;
+    }
+    const request = {};
+    if (typeof plan.workspaceId === 'string') request.workspaceId = plan.workspaceId;
+    if (typeof plan.preset === 'string') request.agentPreset = plan.preset;
+    let sessionId;
+    try {
+      sessionId = await sessions.create(request);
+    } catch (failure) {
+      publish(`sessionCardsClearCreate=${failure instanceof Error ? failure.message : String(failure)}`.slice(0, 160));
+      return;
+    }
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return;
+    // Keep the configured preset on the new conversation: the picker's own API, not a click.
+    if (typeof plan.preset === 'string') {
+      try {
+        await ctx.get('agentPresets')?.select?.(sessionId, plan.preset);
+      } catch (failure) {
+        publish(`sessionCardsClearPreset=${failure instanceof Error ? failure.message : String(failure)}`.slice(0, 160));
+      }
+    }
+    // The shell ignores an open for an identity it does not carry yet: wait for the row, retain it
+    // so it is loaded, then open — and check that the view actually moved, retrying while it has not.
+    const known = (id) => sessionList?.getSnapshot()?.byId?.[id] !== undefined;
+    for (let attempt = 0; attempt < 20 && known(sessionId) !== true; attempt += 1) {
+      await new Promise((resolve) => { window.setTimeout(resolve, 100); });
+    }
+    try {
+      ctx.get('sessions')?.retain?.(sessionId, { source: 'session-cards-clear' });
+    } catch {
+      /* retaining is best effort */
+    }
+    let moved = false;
+    for (let attempt = 0; attempt < 8 && moved !== true; attempt += 1) {
+      ctx.get('uiWorkspace')?.openSession(sessionId);
+      await new Promise((resolve) => { window.setTimeout(resolve, 250); });
+      moved = getCurrentShellSessionId() === sessionId;
+    }
+    publish(`sessionCardsClearSwitch=${moved === true ? 'moved' : 'stuck'}:${sessionId}`.slice(0, 160));
+    pullFocusToComposer();
+    if (plan.model !== null) void controller.applyClearModel(sessionId).catch(() => {});
+    // Keep the member's place on the board: same alias, new Session, then drop the old record.
+    if (moved === true && membership?.kind === 'transfer') {
+      try {
+        await controller.execute({
+          commandId: newCommandId(),
+          action: 'addMember',
+          groupId: membership.groupId,
+          member: { sessionId, alias: membership.alias },
+        });
+        await controller.execute({
+          commandId: newCommandId(),
+          action: 'removeMember',
+          groupId: membership.groupId,
+          memberId: membership.oldMemberId,
+        });
+        publish(`sessionCardsClearMember=${membership.groupId}`.slice(0, 160));
+      } catch (failure) {
+        publish(`sessionCardsClearMemberFailed=${failure instanceof Error ? failure.message : String(failure)}`.slice(0, 160));
+      }
+    }
+    // Archive the replaced Session only once the view is really on the new one: archiving it while
+    // it was still on screen dropped the shell to its draft page.
+    if (moved === true) {
+      window.setTimeout(() => {
+        void controller.finishClear().catch(() => {});
+      }, 500);
+    }
+    // Archiving the replaced Session is deliberately left to the reader: doing it here dropped the
+    // shell to its draft page ("choose a workspace") while the view was still on the old Session.
+  };
+
+  const checkClearedSession = async () => {
+    const at = Date.now();
+    if (at - clearedCheckAt < 400) return;
+    clearedCheckAt = at;
+    const controller = getController();
+    if (controller === null || controller === undefined) return;
+    try {
+      const answer = await controller.takeClearPlan();
+      const plan = answer?.plan;
+      if (plan !== null && plan !== undefined) await runClear(plan);
+    } catch (failure) {
+      publish(`sessionCardsClearHandoff=${failure instanceof Error ? failure.message : String(failure)}`.slice(0, 160));
+    }
+  };
+
   ctx.inject(['sessions'], (scoped) => {
     sessionList = scoped.get('sessions')?.list ?? sessionList;
     try {
@@ -447,6 +556,13 @@ export async function apply(ctx) {
     exitFocus: exitFocusImpl,
     openMember,
     // Writes go through the plugin's own unit, never through the board snapshot.
+    renameMember: (groupId, memberId, alias) => {
+      const controller = getController();
+      if (controller === null || controller === undefined) return;
+      void controller.execute({
+        commandId: newCommandId(), action: 'renameMember', groupId, memberId, alias,
+      }).catch(() => {});
+    },
     persistUi: (patch) => {
       const controller = getController();
       if (controller === null || controller === undefined) return;

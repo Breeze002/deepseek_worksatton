@@ -7,6 +7,7 @@
  */
 import { CardStore } from '../lib/store.js';
 import { archivedIdsOf, withoutArchived, createArchivedReader } from '../lib/archived.js';
+import { createClearRegistry, decideClear, membershipTransfer } from '../lib/clear.js';
 import { answerTextOf, buildBtwPrompt, childSessionDirNames, filterExistingChildren, mayRemoveChildDir, rosterFromDescendants, sessionsRootPath } from '../lib/btw.js';
 import { newId } from '../lib/model.js';
 
@@ -46,6 +47,45 @@ const [first, second, third] = group.members.map((member) => member.id);
 const order = () => store.snapshot().groups[0].members.map((member) => member.sessionId).join();
 
 check('members start in the submitted order', order() === 'session-1,session-2,session-3', order());
+
+const aliasOf = (memberId) => store.snapshot().groups[0].members.find((member) => member.id === memberId).alias;
+
+await store.execute({ commandId: newId(), action: 'renameMember', groupId: group.id, memberId: first, alias: '  新名字  ' });
+const clearRegistry = createClearRegistry();
+check('a fresh clear plan is empty', clearRegistry.take() === null);
+clearRegistry.note({ source: 'session-old', workspaceId: 'ws-1', preset: '执行者', model: { provider: 'p', model: 'm' } });
+const plan = clearRegistry.take();
+check(
+  'the plan carries what the Client needs',
+  plan?.source === 'session-old' && plan?.workspaceId === 'ws-1' && plan?.preset === '执行者' && plan?.model?.provider === 'p',
+  JSON.stringify(plan),
+);
+check('a plan is handed out once', clearRegistry.take() === null);
+check('/clear refuses arguments', decideClear({ rawInput: ' now' })?.kind === 'error');
+check('/clear accepts no argument', decideClear({ rawInput: '   ' }) === null);
+const sourced = createClearRegistry();
+sourced.source('session-old');
+check('the replaced Session is remembered for the late archive', sourced.takeSource() === 'session-old' && sourced.takeSource() === null);
+const modeled = createClearRegistry();
+modeled.note({ source: 'session-old', model: { provider: 'p', model: 'm' } });
+const board = [
+  { id: 'g1', chatSessionId: 'session-chat', members: [{ id: 'm1', sessionId: 'session-member', alias: '执行者甲' }] },
+];
+check('a member keep its alias and place', JSON.stringify(membershipTransfer(board, 'session-member', 'session-new')) === JSON.stringify({ kind: 'transfer', groupId: 'g1', alias: '执行者甲', oldMemberId: 'm1', newSessionId: 'session-new' }), JSON.stringify(membershipTransfer(board, 'session-member', 'session-new')));
+check('a group chat is recognised, not transferred', membershipTransfer(board, 'session-chat', 'session-new')?.kind === 'chat');
+check('an ordinary Session transfers nothing', membershipTransfer(board, 'session-other', 'session-new') === null);
+
+check('the model for the new Session is kept separately', modeled.takeModel()?.provider === 'p' && modeled.takeModel() === null);
+
+
+check('renaming a member trims and stores the new name', aliasOf(first) === '新名字', aliasOf(first));
+
+const duplicates = await store.execute({ commandId: newId(), action: 'renameMember', groupId: group.id, memberId: second, alias: '新名字' }).then(() => null, (failure) => failure);
+check('a duplicate name is refused', duplicates !== null && String(duplicates.message).includes('同名'), String(duplicates?.message));
+check('the refused rename left the other name alone', aliasOf(first) === '新名字', aliasOf(first));
+
+const emptyAlias = await store.execute({ commandId: newId(), action: 'renameMember', groupId: group.id, memberId: second, alias: '   ' }).then(() => null, (failure) => failure);
+check('an empty name is refused', emptyAlias !== null, 'accepted');
 
 await store.execute({ commandId: newId(), action: 'moveMember', groupId: group.id, memberId: third, toIndex: 0 });
 check('moving the last member to the front reorders them', order() === 'session-3,session-1,session-2', order());

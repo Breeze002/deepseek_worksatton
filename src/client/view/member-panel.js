@@ -21,6 +21,7 @@ import {
   openMember,
   orderedGroups,
   rememberMember,
+  renameMember,
   getGroupChat,
   setFocus,
   stepMember,
@@ -189,6 +190,7 @@ function MemberPanel() {
             openMember(target);
           },
           onMove: (target, delta) => moveMember(target, delta),
+          onRename: (target, alias) => renameMember(group.id, target.id, alias),
           canUp: index > 0,
           canDown: index < group.members.length - 1,
           onRemove: (target) => removeMember(target),

@@ -29,6 +29,7 @@ function Icon({ name, size = 16 }) {
   const paths = {
     open: 'M6 3.5 11 8l-5 4.5',
     remove: 'M4 4l8 8M12 4l-8 8',
+    edit: 'M3.5 12.5 4 10l7-7 2 2-7 7-2.5.5Z',
     back: 'M10 3.5 5.5 8l4.5 4.5',
     plus: 'M8 3.5v9M3.5 8h9',
     users: 'M6 7.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4ZM2 13.2c0-1.8 1.8-2.9 4-2.9s4 1.1 4 2.9M11 6.4a1.8 1.8 0 1 0 0-3.6M12 13.2c0-1.4-.7-2.4-2-2.8',
@@ -55,7 +56,7 @@ function Icon({ name, size = 16 }) {
 
 /** One member row, shared by the board list and the sidebar focus list. */
 
-function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, onRemove, onMove, canUp, canDown }) {
+function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, onRemove, onMove, canUp, canDown, onRename }) {
   const moveKeyDown = (event) => {
     if (onMove === undefined || event.ctrlKey !== true) return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
@@ -103,6 +104,23 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
     h(
       'span',
       { className: 'dsc-row-actions' },
+      onRename
+        ? h('button', {
+            type: 'button',
+            className: 'dsc-icon-btn',
+            title: t('rename'),
+            disabled: busy,
+            onClick: () => {
+              // A prompt, not an inline field: this shell mounts the cover twice, and an edit held in
+              // one row's own state did not survive the click that started it.
+              const next = window.prompt(t('renamePrompt'), member.alias ?? '');
+              if (next === null) return;
+              const name = next.trim();
+              if (name.length === 0 || name === member.alias) return;
+              onRename(member, name);
+            },
+          }, h(Icon, { name: 'edit' }))
+        : null,
       onMove
         ? h(
             'button',
@@ -134,7 +152,6 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
     ),
   );
 }
-
 
 function revealInScroller(element) {
   let node = element.parentElement;

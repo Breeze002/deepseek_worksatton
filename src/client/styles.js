@@ -45,6 +45,9 @@ export const CSS = [
   '.dsc-row.is-active .dsc-avatar{color:var(--dsw-alias-state-business-primary,#2f6fed)}',
   '.dsc-row-text{display:flex;flex:1;min-width:0;flex-direction:column;gap:1px;line-height:1.25}',
   '.dsc-row-top{display:flex;align-items:center;gap:6px;min-width:0}',
+  '.dsc-row-rename{flex:1;min-width:0;font:inherit;font-size:12px;padding:2px 4px;border-radius:4px;'
+    + 'border:.5px solid var(--dsw-alias-state-business-primary,Highlight);background:var(--dsw-alias-bg-module-platform,Field);'
+    + 'color:var(--dsw-alias-label-primary,CanvasText)}',
   '.dsc-row-alias{flex:1;min-width:0;font-size:12.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
   '.dsc-row-key{flex:none;font-size:10px;color:var(--dsw-alias-label-caption,GrayText)}',
   '.dsc-row-sub{font-size:11px;color:var(--dsw-alias-label-caption,GrayText);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',

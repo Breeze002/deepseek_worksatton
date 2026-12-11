@@ -5,6 +5,7 @@ import { CSS } from '../styles.js';
 import { Btn, Icon, MemberRow, revealInScroller } from './parts.js';
 import { AddMemberForm, CreateGroupForm, Modal, NewSessionForm } from './dialogs.js';
 import { pullFocusToComposer } from '../focus-left.js';
+import { renameMember } from '../state.js';
 import { getCurrentShellSessionId, getGroupChat, groupMembersOf, markMemberSeen, memberStatus, newCommandId, noteMemberStatus, setFocus, useController, useControllerState, useFocus, useSessionIndex, useUnread, enterFocus, exitFocus } from '../state.js';
 
 const h = React.createElement;
@@ -392,6 +393,7 @@ function Board({ ctx, slotProps }) {
                         openSession(target);
                       },
                       onMove: (target, delta) => moveMember(target, delta),
+                      onRename: (target, alias) => renameMember(group.id, target.id, alias),
                       canUp: index > 0,
                       canDown: index < group.members.length - 1,
                       onRemove: (target) => {

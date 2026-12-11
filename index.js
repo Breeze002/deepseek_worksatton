@@ -15,6 +15,7 @@ import { Service } from '@deepseek-ai/cordis';
 import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { createClearRegistry, decideClear } from './lib/clear.js';
 import { answerTextOf, buildBtwPrompt, buildMergeText, filterExistingChildren, rosterFromDescendants, BTW_TIMEOUT_MS, BTW_TIMEOUT_TEXT, childSessionDirNames, mayRemoveChildDir, sessionsRootPath } from './lib/btw.js';
 import { createArchivedReader, withoutArchived } from './lib/archived.js';
 import { readdir, rm, stat } from 'node:fs/promises';
@@ -57,6 +58,10 @@ function baseName(path) {
 
 bootLog('module evaluated');
 
+// Module scope on purpose: the command handler and the Remote method can be served by different
+// Service instances (a half-boot or a reload), and a per-instance registry then hands out null.
+const CLEAR_HANDOFF = createClearRegistry();
+
 export default class SessionCardsService extends TypertRemoteService {
   static inject = ['sessionController', 'storage', 'storage.backend.json', 'typert'];
 
@@ -65,6 +70,8 @@ export default class SessionCardsService extends TypertRemoteService {
   _booted = false;
   _bootError;
   _served = new Set();
+  /** The blank Session `/clear` created, waiting for the Client to open it once. */
+  _cleared = CLEAR_HANDOFF;
 
   constructor(ctx, config = {}) {
     super(ctx, 'sessionCards');
@@ -78,6 +85,99 @@ export default class SessionCardsService extends TypertRemoteService {
   async [Service.init]() {
     bootLog('Service.init invoked');
     await this._boot();
+  }
+
+  /**
+   * The model this Session will use next, from its own projection.
+   *
+   * `agent.model.current()` reads the agent's live options, which the command's agent does not carry;
+   * the projection is the durable record of what the reader actually chose.
+   */
+  async _modelOf(sessionId) {
+    try {
+      const controller = this.ctx.get('sessionController');
+      const projections = await controller?.projections?.({ sessionId }, new AbortController().signal);
+      const state = projections?.values?.modelSelection;
+      const choice = state?.pending ?? state?.next ?? state?.lastUsed ?? null;
+      if (choice !== null && choice !== undefined && typeof choice.provider === 'string' && typeof choice.model === 'string') {
+        return { provider: choice.provider, model: choice.model, ...(choice.reasoningEffort === undefined ? {} : { reasoningEffort: choice.reasoningEffort }) };
+      }
+      bootLog(`clear model projection empty: ${JSON.stringify(state ?? null)}`);
+    } catch (failure) {
+      bootLog(`clear model read failed: ${failure?.message ?? failure}`);
+    }
+    return null;
+  }
+
+  /**
+   * The preset this Session runs now.
+   *
+   * The header keeps the preset it was created with; switching it later only appends
+   * `agent-preset/selected` and advances the `agentPreset` projection, so the header would hand the
+   * new Session the old preset.
+   */
+  async _presetOf(sessionId) {
+    try {
+      const controller = this.ctx.get('sessionController');
+      const projections = await controller?.projections?.({ sessionId }, new AbortController().signal);
+      const preset = projections?.values?.agentPreset;
+      if (typeof preset === 'string' && preset.length > 0) return preset;
+    } catch (failure) {
+      bootLog(`clear preset read failed: ${failure?.message ?? failure}`);
+    }
+    return null;
+  }
+
+  /** The workspace whose member list holds this Session, if any. */
+  _workspaceOf(sessionId) {
+    try {
+      const workspaces = this.ctx.get('workspaceRegistry')?.list?.() ?? [];
+      for (const workspace of workspaces) {
+        const ids = workspace?.sessionIds;
+        if (Array.isArray(ids) && ids.includes(sessionId)) return String(workspace.id);
+        if (ids !== undefined && typeof ids?.[Symbol.iterator] === 'function' && [...ids].includes(sessionId)) {
+          return String(workspace.id);
+        }
+      }
+    } catch (failure) {
+      bootLog(`clear workspace lookup failed: ${failure?.message ?? failure}`);
+    }
+    return null;
+  }
+
+  /**
+   * Register `/clear`: a blank Session in the same directory, and the old one archived.
+   *
+   * Nothing here can delete a Session's own history — the log is append-only and the Host holds it —
+   * so "clear" means a fresh context, with the old conversation kept and archived.
+   */
+  async _registerClearCommand() {
+    const commands = this.ctx.get('commands');
+    if (commands === undefined || commands === null) {
+      bootLog('clear command: no command registry');
+      return;
+    }
+    const dispose = await commands.register({
+      name: 'clear',
+      description: 'Start a blank conversation and archive this one',
+      handler: async (invocation) => {
+        const refused = decideClear({ rawInput: invocation?.rawInput });
+        if (refused !== null) return refused;
+        const sessionId = String(invocation?.agent?.session?.id ?? '');
+        if (sessionId.length === 0) return { kind: 'error', text: '找不到当前会话' };
+        const model = await this._modelOf(sessionId);
+        const preset = (await this._presetOf(sessionId)) ?? invocation?.agent?.session?.header?.agentPreset ?? null;
+        const workspaceId = this._workspaceOf(sessionId);
+        // The Client builds the blank conversation, with the shell's own creation path. A Session
+        // created here and opened by id lands on the shell's draft page instead.
+        CLEAR_HANDOFF.note({ source: sessionId, workspaceId, preset, model });
+        CLEAR_HANDOFF.source(sessionId);
+        bootLog(`clear requested: source=${sessionId} workspace=${workspaceId ?? 'none'} preset=${preset ?? 'none'}`);
+        return { kind: 'success', text: '已清空上下文' };
+      },
+    });
+    bootLog('clear command registered');
+    this.ctx.effect(() => () => dispose?.(), 'session-cards: clear command');
   }
 
   async _boot() {
@@ -138,6 +238,7 @@ export default class SessionCardsService extends TypertRemoteService {
       });
       await this._store.initialize();
       bootLog(`store ready: revision ${this._store.revision}, groups ${this._store.snapshot().groups.length}`);
+      await this._registerClearCommand();
       const typert = this.ctx.get('typert');
       if (!typert) throw new Error('缺少 typert 服务');
       typert.register({
@@ -480,6 +581,51 @@ export default class SessionCardsService extends TypertRemoteService {
     await registry.keep(survivors);
     bootLog(`btw cleanup: removed ${removed}, ${survivors.length} still on disk, ${bytes} bytes freed`);
     return { removed, bytes };
+  }
+
+  /**
+   * Hand the Client the blank Session `/clear` created, once.
+   */
+  /** Archive the Session a finished `/clear` replaced, once the Client has moved the view. */
+  async finishClear() {
+    this._owner();
+    const source = this._cleared.takeSource();
+    if (source === null) return { archived: false };
+    try {
+      await this.ctx.get('workspaceRegistry')?.archiveSession?.(source);
+      bootLog(`clear archived after switch: ${source}`);
+      return { archived: true };
+    } catch (failure) {
+      bootLog(`clear late archive failed: ${failure?.message ?? failure}`);
+      return { archived: false };
+    }
+  }
+
+  async takeClearPlan() {
+    this._owner();
+    const plan = CLEAR_HANDOFF.take();
+    bootLog(`clear plan read: ${plan === null ? 'null' : JSON.stringify(plan)}`);
+    return { plan };
+  }
+
+  /** Put the replaced Session's model onto the Client-created blank Session. */
+  async applyClearModel(request) {
+    this._owner();
+    const sessionId = String(request?.sessionId ?? '');
+    const model = CLEAR_HANDOFF.takeModel();
+    if (sessionId.length === 0 || model === null) return { applied: false };
+    try {
+      await this.ctx.get('sessionController')?.selectModel?.({
+        sessionId,
+        provider: model.provider,
+        model: model.model,
+        ...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
+      });
+      return { applied: true };
+    } catch (failure) {
+      bootLog(`clear model apply failed: ${failure?.message ?? failure}`);
+      return { applied: false };
+    }
   }
 
   /**
