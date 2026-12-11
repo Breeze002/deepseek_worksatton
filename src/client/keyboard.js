@@ -1,7 +1,8 @@
 /** The window keyboard layer. */
-import { focusState, getCurrentShellSessionId, getGroupChat, groupMembersOf, latestBoardState, memberOfSession, lastMemberOf, noteGroupSwitch, noteReadingGesture, orderedGroups, rememberMember, setActiveGroup, setFocus, exitFocus, enterFocus, openMember, popSessionHistory, stepMember } from './state.js';
+import { bundlesOf, focusState, getCurrentShellSessionId, getGroupChat, groupMembersOf, latestBoardState, memberOfSession, lastMemberOf, noteGroupSwitch, noteReadingGesture, orderedGroups, rememberMember, setActiveGroup, setFocus, exitFocus, enterFocus, openMember, popSessionHistory, stepMember } from './state.js';
 import { openBtw } from './btw.js';
 import { revealInScroller } from './view/parts.js';
+import { nextInBundle } from '../../lib/bundle.js';
 
 /**
  * Build the keyboard layer and install its listeners. The layer owns everything the user can press:
@@ -104,6 +105,38 @@ export function createKeyboardLayer(ctx, deps) {
       event.preventDefault();
       event.stopPropagation();
       openBtw(getCurrentShellSessionId());
+    };
+
+    /**
+     * Alt+Left/Right moves between the two conversations of one bundle.
+     *
+     * Plain arrows stay with the text and the cards; Alt is what the reader asked for, and it is only
+     * taken when the Session on screen is actually bundled with another one.
+     */
+    const onBundleKey = (event) => {
+      // Alt+Left is the browser's own "back" on some systems and never reaches the page; Shift is
+      // accepted as an alternate for that one direction.
+      const shifted = event.shiftKey === true;
+      if (event.altKey !== true || event.ctrlKey === true || event.metaKey === true) return;
+      if (shifted === true && event.code !== 'ArrowLeft') return;
+      if (event.code !== 'ArrowLeft' && event.code !== 'ArrowRight') return;
+      const sessionId = getCurrentShellSessionId();
+      if (sessionId === undefined || sessionId === null) return;
+      const groups = latestBoardState?.data?.groups ?? [];
+      let partner = null;
+      for (const group of groups) {
+        const members = group.members ?? [];
+        if (members.some((member) => member.sessionId === sessionId) !== true) continue;
+        const step = event.code === 'ArrowRight' ? 1 : -1;
+        const other = nextInBundle(bundlesOf(), group.id, members, sessionId, step);
+        if (other !== null) partner = other;
+        break;
+      }
+      if (partner === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      publish(`sessionCardsBundle=switch:${String(partner).slice(0, 40)}`.slice(0, 160));
+      openMember({ id: partner.id, sessionId: partner.sessionId, alias: partner.alias });
     };
 
     const onGroupKey = (event) => {
@@ -882,6 +915,7 @@ export function createKeyboardLayer(ctx, deps) {
       target.addEventListener('keydown', onBtwKey, true);
       target.addEventListener('keydown', onGroupKey, true);
       target.addEventListener('keydown', onMemberKey, true);
+      target.addEventListener('keydown', onBundleKey, true);
       target.addEventListener('keydown', onQuestionKey, true);
       target.addEventListener('keydown', onScrollKey, true);
       target.addEventListener('keydown', onApprovalKey, true);
@@ -894,6 +928,7 @@ export function createKeyboardLayer(ctx, deps) {
         target.removeEventListener('keydown', onBtwKey, true);
         target.removeEventListener('keydown', onGroupKey, true);
         target.removeEventListener('keydown', onMemberKey, true);
+        target.removeEventListener('keydown', onBundleKey, true);
         target.removeEventListener('keydown', onQuestionKey, true);
         target.removeEventListener('keydown', onScrollKey, true);
         target.removeEventListener('keydown', onApprovalKey, true);

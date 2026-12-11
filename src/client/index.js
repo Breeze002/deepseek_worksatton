@@ -44,6 +44,10 @@ const zh = {
   btwMergeConfirm: '再按一次 m 确认合入主会话',
   btwClose: '关闭',
   rename: '重命名',
+  bundle: '捆绑两个人',
+  bundleBlank: '捆绑一个空白对话',
+  bundlePickCancel: '取消捆绑',
+  unbundle: '解绑',
   renamePrompt: '给这个成员起个新名字',
   moveGroupUp: '上移这个群',
   moveGroupDown: '下移这个群',
@@ -119,6 +123,10 @@ const en = {
   btwMergeConfirm: 'Press m again to merge',
   btwClose: 'Close',
   rename: 'Rename',
+  bundle: 'Bundle two members',
+  bundleBlank: 'Bundle a blank conversation',
+  bundlePickCancel: 'Cancel bundling',
+  unbundle: 'Unbundle',
   renamePrompt: 'New name for this member',
   moveGroupUp: 'Move this group up',
   moveGroupDown: 'Move this group down',
@@ -187,7 +195,9 @@ import { createReadingMemory } from './reading.js';
 import { createGroupChat } from './chat.js';
 import { createFocusKeeper, pullFocusToComposer } from './focus-left.js';
 import { createMemberMentionSource } from './mention.js';
+import { bundlesOf, setBundles } from './state.js';
 import { membershipTransfer } from '../../lib/clear.js';
+import { replaceInBundle } from '../../lib/bundle.js';
 
 export const inject = ['slots', 'locale', 'remote'];
 
@@ -213,6 +223,7 @@ export async function apply(ctx) {
       (slotProps) => h(PanelBoundary, null, h(Board, { ctx, slotProps })),
     ),
   );
+
   // The side question renders from a slot that exists whenever a conversation is open — the `main`
   // surface only mounts while the board is shown, which is exactly when it is not needed.
   ctx.slots.inject('conversation.input.overlay', () =>
@@ -353,6 +364,13 @@ export async function apply(ctx) {
           memberId: membership.oldMemberId,
         });
         publish(`sessionCardsClearMember=${membership.groupId}`.slice(0, 160));
+        // The blank Session takes the replaced member's place inside its bundle.
+        const added = (latestBoardState?.data?.groups ?? [])
+          .find((entry) => entry.id === membership.groupId)
+          ?.members?.find((entry) => entry.sessionId === sessionId);
+        if (added !== undefined) {
+          setBundles(replaceInBundle(bundlesOf(), membership.groupId, membership.oldMemberId, added.id));
+        }
       } catch (failure) {
         publish(`sessionCardsClearMemberFailed=${failure instanceof Error ? failure.message : String(failure)}`.slice(0, 160));
       }
@@ -373,12 +391,16 @@ export async function apply(ctx) {
     if (at - clearedCheckAt < 400) return;
     clearedCheckAt = at;
     const controller = getController();
+    // Temporary probe: proves whether this page polls at all, before the Remote call.
+    console.warn('sessionCards: poll', controller === null || controller === undefined ? 'no-controller' : 'ready');
     if (controller === null || controller === undefined) return;
     try {
       const answer = await controller.takeClearPlan();
+      console.warn('sessionCards: plan answer', JSON.stringify(answer ?? null).slice(0, 120));
       const plan = answer?.plan;
       if (plan !== null && plan !== undefined) await runClear(plan);
     } catch (failure) {
+      console.warn('sessionCards: plan failed', failure instanceof Error ? failure.message : String(failure));
       publish(`sessionCardsClearHandoff=${failure instanceof Error ? failure.message : String(failure)}`.slice(0, 160));
     }
   };

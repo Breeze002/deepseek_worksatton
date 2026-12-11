@@ -78,6 +78,12 @@ export function createReadingMemory(deps) {
 
   const remember = (sessionId, node) => {
     if (sessionId === null || sessionId === undefined || node === null || node === undefined) return;
+    // A view that cannot scroll yet is a conversation still being rendered, not a place the reader
+    // chose. Recording its 0 is what made a later visit jump to the very beginning.
+    if (node.scrollHeight <= node.clientHeight + 8) {
+      memory.delete(sessionId);
+      return;
+    }
     if (atBottom(node)) memory.delete(sessionId);
     else memory.set(sessionId, node.scrollTop);
   };
@@ -141,13 +147,16 @@ export function createReadingMemory(deps) {
     scroller = null; // the shell may have rebuilt the conversation on the way in
     const saved = current === null ? undefined : memory.get(current);
     if (saved === undefined) return;
-    // Entering lands at the bottom; hold the remembered place for a few frames until it settles.
-    let tries = 0;
+    // Entering lands at the bottom; hold the remembered place until the transcript has rendered.
+    // A fixed frame budget was too short for a long conversation: the restore gave up and the reader
+    // was left at the top, which read as "it jumped to the beginning by itself".
+    const deadline = Date.now() + 2500;
     const restore = () => {
       const node = conversationScroller();
-      tries += 1;
-      if (node === null || tries > 12) return;
-      if (Math.abs(node.scrollTop - saved) > 1) node.scrollTop = saved;
+      if (node === null || Date.now() > deadline) return;
+      const ready = node.scrollHeight > node.clientHeight + 8;
+      if (ready && Math.abs(node.scrollTop - saved) > 1) node.scrollTop = saved;
+      if (ready && Math.abs(node.scrollTop - saved) <= 1) return;
       window.requestAnimationFrame(restore);
     };
     window.requestAnimationFrame(restore);

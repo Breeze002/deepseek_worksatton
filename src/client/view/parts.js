@@ -56,7 +56,7 @@ function Icon({ name, size = 16 }) {
 
 /** One member row, shared by the board list and the sidebar focus list. */
 
-function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, onRemove, onMove, canUp, canDown, onRename }) {
+function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, onRemove, onMove, canUp, canDown, onRename, displayAlias, bundled, pending, onBundle, onUnbundle, onBundleBlank }) {
   const moveKeyDown = (event) => {
     if (onMove === undefined || event.ctrlKey !== true) return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
@@ -67,7 +67,7 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
   return h(
     'div',
     {
-      className: `dsc-row${active ? ' is-active' : ''}`,
+      className: `dsc-row${active ? ' is-active' : ''}${pending ? ' is-pending' : ''}`,
       // Clicking a row must not move the keyboard focus: the caret belongs to the conversation, and
       // taking it here is what forced the reader to click the input again afterwards.
       onMouseDown: (event) => event.preventDefault(),
@@ -88,7 +88,7 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
         h(
           'span',
           { className: 'dsc-row-top' },
-          h('span', { className: 'dsc-row-alias' }, member.alias),
+          h('span', { className: 'dsc-row-alias' }, displayAlias ?? member.alias),
           status === undefined ? null : h('span', { className: 'dsc-row-status' }, t(status.key)),
           hint ? h('span', { className: 'dsc-row-key' }, hint) : null,
         ),
@@ -104,6 +104,33 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
     h(
       'span',
       { className: 'dsc-row-actions' },
+      onUnbundle
+        ? h('button', {
+            type: 'button',
+            className: 'dsc-icon-btn',
+            title: t('unbundle'),
+            disabled: busy,
+            onClick: () => onUnbundle(member),
+          }, h(Icon, { name: 'remove', size: 12 }))
+        : null,
+      onBundleBlank
+        ? h('button', {
+            type: 'button',
+            className: 'dsc-icon-btn',
+            title: t('bundleBlank'),
+            disabled: busy,
+            onClick: () => onBundleBlank(),
+          }, h(Icon, { name: 'users', size: 12 }))
+        : null,
+      onBundle
+        ? h('button', {
+            type: 'button',
+            className: 'dsc-icon-btn',
+            title: pending ? t('bundlePickCancel') : t('bundle'),
+            disabled: busy,
+            onClick: () => onBundle(member),
+          }, h(Icon, { name: 'plus', size: 12 }))
+        : null,
       onRename
         ? h('button', {
             type: 'button',

@@ -10,6 +10,7 @@ import React from 'react';
 import { NS } from '../constants.js';
 import { CSS } from '../styles.js';
 import { Glyph, Icon, MemberRow } from './parts.js';
+import { displayRows, rowAlias, withBundle, withoutBundle } from '../../../lib/bundle.js';
 import {
   focusCtx,
   focusState,
@@ -21,6 +22,11 @@ import {
   openMember,
   orderedGroups,
   rememberMember,
+  getController,
+  latestBoardState,
+  bundlesOf as bundlesNow,
+  useUiState,
+  setBundles,
   renameMember,
   getGroupChat,
   setFocus,
@@ -49,6 +55,10 @@ function MemberPanel() {
   const [box, setBox] = React.useState(null);
 
   const currentSession = getCurrentShellSessionId();
+  const ui = useUiState();
+  const bundles = ui.bundles ?? [];
+  // Which member is waiting to be paired: the next bundle press completes the pair.
+  const [pendingBundle, setPendingBundle] = React.useState(null);
   const activeGroupId = useActiveGroup();
   const owner = groupOfSession(state, currentSession, activeGroupId);
   // The cover stays out of an unrelated Session: the group switch also moves that Session, so the
@@ -172,15 +182,23 @@ function MemberPanel() {
         onSelect: () => void getGroupChat()?.open(group.id),
         onOpen: () => void getGroupChat()?.open(group.id),
       }),
-      group.members.map((member, index) =>
-        h(MemberRow, {
+      displayRows(group, bundles).map((row, index) => {
+        const member = row.member;
+        const partner = row.partner;
+        const partners = row.partners ?? (partner === null ? [] : [partner]);
+        const inRow = [member, ...partners];
+        const shown = inRow.find((candidate) => candidate.sessionId === currentSession) ?? member;
+        return h(MemberRow, {
           key: member.id,
           t,
-          member,
+          member: shown,
+          displayAlias: rowAlias(row),
+          bundled: partner !== null,
+          pending: pendingBundle === member.id,
           busy: state.busy,
-          active: member.id === focus.memberId || member.sessionId === currentSession,
+          active: inRow.some((candidate) => candidate.sessionId === currentSession || candidate.id === focus.memberId),
           hint: index < 9 ? `Alt+${index + 1}` : undefined,
-          status: { ...memberStatus(member, sessions), unread: unread[member.id] === true },
+          status: { ...memberStatus(shown, sessions), unread: unread[shown.id] === true },
           onSelect: (target) => {
             rememberMember(group.id, target.id);
             openMember(target);
@@ -191,11 +209,50 @@ function MemberPanel() {
           },
           onMove: (target, delta) => moveMember(target, delta),
           onRename: (target, alias) => renameMember(group.id, target.id, alias),
+          onBundle: (target) => {
+            if (pendingBundle === null) {
+              setPendingBundle(target.id);
+              return;
+            }
+            if (pendingBundle === target.id) {
+              setPendingBundle(null);
+              return;
+            }
+            setBundles(withBundle(bundles, group.id, pendingBundle, target.id));
+            setPendingBundle(null);
+          },
+          onUnbundle: partners.length === 0 ? undefined : () => setBundles(withoutBundle(bundles, group.id, member.id)),
+          // A blank conversation in this member's workspace, added to the group and paired at once.
+          onBundleBlank: () => {
+            const controller = getController();
+            if (controller === null || controller === undefined) return;
+            const cwd = sessions?.[member.sessionId]?.cwd;
+            void controller.bundleBlank(member.sessionId, typeof cwd === 'string' ? cwd : undefined).then((answer) => {
+              if (typeof answer?.sessionId !== 'string') {
+                console.warn('sessionCards: bundle blank failed', answer?.error);
+                return undefined;
+              }
+              return controller.execute({
+                commandId: newCommandId(),
+                action: 'addMember',
+                groupId: group.id,
+                member: { sessionId: answer.sessionId, alias: `${member.alias} 空白` },
+              }).then((snapshot) => {
+                // The command hands back the committed snapshot, so the new member is known at once:
+                // guessing with a timer left the blank Session standing as its own row.
+                const fresh = (snapshot?.groups ?? []).find((entry) => entry.id === group.id);
+                const added = (fresh?.members ?? []).find((entry) => entry.sessionId === answer.sessionId);
+                if (added !== undefined) {
+                  setBundles(withBundle(bundlesNow(), group.id, member.id, added.id));
+                }
+              });
+            }).catch(() => {});
+          },
           canUp: index > 0,
-          canDown: index < group.members.length - 1,
+          canDown: index < displayRows(group, bundles).length - 1,
           onRemove: (target) => removeMember(target),
-        }),
-      ),
+        });
+      }),
     ),
     h(
       'div',

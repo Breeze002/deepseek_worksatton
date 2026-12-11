@@ -42,7 +42,7 @@ class Controller {
   }
 
   accept(data) {
-    if (this.state.data && data.revision < this.state.data.revision) return;
+    if (this.state.data && data.revision < this.state.data.revision) return this.state.data;
     const usable = (id) => data.groups.some((group) => group.id === id && !group.archived);
     const groupId = this.state.groupId && usable(this.state.groupId)
       ? this.state.groupId
@@ -50,6 +50,7 @@ class Controller {
     // Mirror for the keyboard: it must resolve members without any surface being mounted.
     latestBoardState = { data, groupId };
     this.update({ data, error: null, groupId });
+    return data;
   }
 
   async options() {
@@ -139,6 +140,14 @@ class Controller {
   }
 
   /** The plugin's own view state (group order, remembered members), kept Host side. */
+  /** A blank conversation in this Session's workspace, to bundle with it. */
+  async bundleBlank(sessionId, cwd) {
+    const request = cwd === undefined ? { sessionId } : { sessionId, cwd };
+    const result = await this.remote.bundleBlank(request, this.life.signal);
+    if (!result.ok) throw result.error;
+    return result.value;
+  }
+
   /** Archive the Session the finished `/clear` replaced. */
   async finishClear() {
     const result = await this.remote.finishClear({}, this.life.signal);
@@ -185,7 +194,8 @@ class Controller {
     try {
       const result = await this.remote.execute(command, this.disposal.signal);
       if (!result.ok) throw result.error;
-      this.accept(result.value);
+      // The caller needs the committed snapshot: pairing a blank member must not guess with a timer.
+      return this.accept(result.value);
     } catch (error) {
       this.reportError(error);
       throw error;
@@ -511,13 +521,30 @@ const publishUi = (next) => {
 export const useUiState = () => React.useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot);
 /** The member one group was last switched to, if any. */
 export const lastMemberOf = (groupId) => uiState.lastMember[groupId] ?? null;
+/**
+ * The address this page was opened with.
+ *
+ * The shell removes the token from the address bar after boot, so a window opened later would lose
+ * it; the address is captured at module load, which runs before that.
+ */
+const initialHref = typeof window === 'undefined' ? '' : window.location?.href ?? '';
 export const adoptUiState = (value) => {
   if (value === null || value === undefined) return;
   const groupOrder = Array.isArray(value.groupOrder) ? value.groupOrder : [];
   const lastMember = value.lastMember ?? {};
+  const bundles = Array.isArray(value.bundles) ? value.bundles : [];
   const same = groupOrder.join() === uiState.groupOrder.join()
-    && JSON.stringify(lastMember) === JSON.stringify(uiState.lastMember);
-  if (same !== true) publishUi({ groupOrder, lastMember });
+    && JSON.stringify(lastMember) === JSON.stringify(uiState.lastMember)
+    && JSON.stringify(bundles) === JSON.stringify(uiState.bundles ?? []);
+  if (same !== true) publishUi({ groupOrder, lastMember, bundles });
+};
+/** Bundle relations the panel renders, kept in this plugin's own UI state. */
+export const bundlesOf = () => uiState.bundles ?? [];
+/** Persist a new bundle list, updating the panel in the same tick. */
+export const setBundles = (bundles) => {
+  const next = Array.isArray(bundles) ? bundles : [];
+  publishUi({ ...uiState, bundles: next });
+  navActions.persistUi({ bundles: next });
 };
 export const rememberMember = (groupId, memberId) => {
   if ((uiState.lastMember[groupId] ?? null) === memberId) return;

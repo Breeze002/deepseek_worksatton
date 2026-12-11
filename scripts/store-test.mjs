@@ -8,6 +8,7 @@
 import { CardStore } from '../lib/store.js';
 import { archivedIdsOf, withoutArchived, createArchivedReader } from '../lib/archived.js';
 import { createClearRegistry, decideClear, membershipTransfer } from '../lib/clear.js';
+import { displayRows, nextInBundle, partnerOf, partnerSessionOf, partnersOf, replaceInBundle, rowAlias, withBundle, withoutBundle } from '../lib/bundle.js';
 import { answerTextOf, buildBtwPrompt, childSessionDirNames, filterExistingChildren, mayRemoveChildDir, rosterFromDescendants, sessionsRootPath } from '../lib/btw.js';
 import { newId } from '../lib/model.js';
 
@@ -74,6 +75,38 @@ const board = [
 check('a member keep its alias and place', JSON.stringify(membershipTransfer(board, 'session-member', 'session-new')) === JSON.stringify({ kind: 'transfer', groupId: 'g1', alias: '执行者甲', oldMemberId: 'm1', newSessionId: 'session-new' }), JSON.stringify(membershipTransfer(board, 'session-member', 'session-new')));
 check('a group chat is recognised, not transferred', membershipTransfer(board, 'session-chat', 'session-new')?.kind === 'chat');
 check('an ordinary Session transfers nothing', membershipTransfer(board, 'session-other', 'session-new') === null);
+
+const members = [
+  { id: 'm1', sessionId: 'session-a', alias: '甲' },
+  { id: 'm2', sessionId: 'session-b', alias: '乙' },
+  { id: 'm3', sessionId: 'session-c', alias: '丙' },
+];
+const groupWith = { id: 'g1', members };
+const noBundles = [];
+check('without bundles every member is its own row', displayRows(groupWith, noBundles).length === 3);
+const pair = withBundle(noBundles, 'g1', 'm1', 'm2');
+const pairRows = displayRows(groupWith, pair);
+check('a pair folds into one row', pairRows.length === 2 && pairRows[0].member.id === 'm1' && pairRows[0].partner?.id === 'm2', JSON.stringify(pairRows.map((r) => r.member.id)));
+check('the folded row shows both names', rowAlias(pairRows[0]) === '甲 + 乙', rowAlias(pairRows[0]));
+check('the partner is found from either side', partnerOf(pair, 'g1', 'm2') === 'm1' && partnerOf(pair, 'g1', 'm3') === null);
+check('the partner Session is openable', partnerSessionOf(pair, 'g1', members, 'session-a')?.sessionId === 'session-b');
+check('another group is untouched', partnerOf(pair, 'g2', 'm1') === null);
+const three = withBundle(pair, 'g1', 'm1', 'm3');
+const threeRows = displayRows(groupWith, three);
+check('a third member joins the same bundle', threeRows.length === 1 && threeRows[0].partners.length === 2, JSON.stringify(threeRows[0]?.partners?.map((p) => p.id)));
+check('the row names all of them', rowAlias(threeRows[0]) === '甲 + 乙 + 丙', rowAlias(threeRows[0]));
+check('every partner lists the rest', partnersOf(three, 'g1', 'm2').length === 2, JSON.stringify(partnersOf(three, 'g1', 'm2')));
+check('Alt+Right walks to the next member', nextInBundle(three, 'g1', members, 'session-a', 1)?.sessionId === 'session-b', JSON.stringify(nextInBundle(three, 'g1', members, 'session-a', 1)));
+check('Alt+Left wraps to the last member', nextInBundle(three, 'g1', members, 'session-a', -1)?.sessionId === 'session-c', JSON.stringify(nextInBundle(three, 'g1', members, 'session-a', -1)));
+const unpaired = withoutBundle(three, 'g1', 'm2');
+const cleared = replaceInBundle(three, 'g1', 'm2', 'm9');
+const replacedGroup = { id: 'g1', members: [members[0], members[2], { id: 'm9', sessionId: 'session-9', alias: '丁' }] };
+const clearedRows = displayRows(replacedGroup, cleared);
+check('a cleared member keeps its slot in the bundle', cleared[0]?.ids?.join() === 'm1,m9,m3', JSON.stringify(cleared));
+check('and the row still names its partners', clearedRows.length === 1 && rowAlias(clearedRows[0]) === '甲 + 丁 + 丙', rowAlias(clearedRows[0]));
+check('replacing an unpaired member changes nothing', JSON.stringify(replaceInBundle(three, 'g1', 'm8', 'm9')) === JSON.stringify(three));
+
+check('unbundling drops the whole list', displayRows(groupWith, unpaired).length === 3 && partnerOf(unpaired, 'g1', 'm1') === null);
 
 check('the model for the new Session is kept separately', modeled.takeModel()?.provider === 'p' && modeled.takeModel() === null);
 

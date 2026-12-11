@@ -586,6 +586,29 @@ export default class SessionCardsService extends TypertRemoteService {
   /**
    * Hand the Client the blank Session `/clear` created, once.
    */
+  /**
+   * A blank conversation in the same workspace as the given Session, for bundling.
+   *
+   * Only the identity is created: the Client adds it to the board and pairs it, so nothing opens here
+   * (a Host-created blank Session opened by id lands on the shell's draft page).
+   */
+  async bundleBlank(request) {
+    this._owner();
+    const sessionId = String(request?.sessionId ?? '');
+    if (sessionId.length === 0) return { error: 'no-session' };
+    try {
+      const workspaceId = this._workspaceOf(sessionId);
+      const cwd = typeof request?.cwd === 'string' && request.cwd.length > 0 ? request.cwd : null;
+      const request2 = workspaceId !== null ? { workspaceId } : cwd !== null ? { cwd } : {};
+      const created = await this.ctx.get('sessionController').create(request2);
+      bootLog(`bundle blank: new ${created.sessionId} for workspace ${workspaceId ?? 'none'} cwd ${cwd ?? 'none'}`);
+      return { sessionId: created.sessionId };
+    } catch (failure) {
+      bootLog(`bundle blank failed: ${failure?.message ?? failure}`);
+      return { error: String(failure?.message ?? failure).slice(0, 120) };
+    }
+  }
+
   /** Archive the Session a finished `/clear` replaced, once the Client has moved the view. */
   async finishClear() {
     this._owner();
