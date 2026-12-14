@@ -545,12 +545,9 @@ export async function apply(ctx) {
       return;
     }
     workspace.openSession(member.sessionId);
-    // Reveal the conversation *after* the navigation: selecting the panel first was undone by the
-    // shell restoring the panel it had for the new Session, which put the board back in front.
-    const layout = ctx.get('layout');
-    for (const delay of [0, 120, 300]) {
-      window.setTimeout(() => layout?.selectPanel(null), delay);
-    }
+    // Reveal the conversation *after* the navigation, once. Three delayed switches made the panel
+    // churn — the right sidebar's file tree collapsed on every member switch, losing its place.
+    window.setTimeout(() => ctx.get('layout')?.selectPanel(null), 0);
     publish(`sessionCardsOpened=${member.alias}`);
     // A click on a row leaves the focus on our own button; opening a member always hands the
     // keyboard back to the conversation (the board has its own copy of this, see view/board.js).

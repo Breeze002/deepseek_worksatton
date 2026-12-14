@@ -1,5 +1,6 @@
 /** Controller, its hooks, the focus store and the navigation actions. */
 import React from 'react';
+import { displayRows } from '../../lib/bundle.js';
 
 const h = React.createElement;
 
@@ -305,7 +306,9 @@ function groupMembersOf(state) {
     ?? groups.find((candidate) => candidate.id === activeGroupId)
     ?? groups.find((candidate) => candidate.id === state.groupId)
     ?? groups[0];
-  return group?.members ?? [];
+  // Shortcuts address ROWS, not members: a bundled partner is folded into its primary row, so its
+  // old number must belong to the next member instead of opening a conversation out of the bundle.
+  return displayRows(group, uiState.bundles ?? []).map((row) => row.member);
 }
 // Mirror of the latest board snapshot: the keyboard must resolve members even when no surface is
 // mounted, so it reads this instead of a render-time variable.
