@@ -188,7 +188,7 @@ import { PanelBoundary, createPublisher, setReportDiagnostic } from './diagnosti
 // Re-exported so a test binds to the marker slot instead of hard-coding a second copy of the name;
 // the previous copy (`contextMenu.content`) is exactly what made this invisible.
 export { MARKER_SLOT } from './diagnostics.js';
-import { activeGroupHasSession, Controller, currentSessionIdOf, describeFollow, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
+import { activeGroupHasSession, Controller, currentSessionIdOf, describeFollow, rememberMember, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
 import { createKeyboardLayer } from './keyboard.js';
 import { BtwOverlay } from './btw.js';
 import { createReadingMemory } from './reading.js';
@@ -286,7 +286,12 @@ export async function apply(ctx) {
     lastSnapshot = snapshot;
     const byId = snapshot?.byId ?? {};
     setSessionIndex(byId);
-    setCurrentShellSessionId(currentSessionIdOf(byId));
+    const visibleSession = currentSessionIdOf(byId);
+    setCurrentShellSessionId(visibleSession);
+    // The Session on screen is the group's remembered place, however it was opened (a row click, a
+    // shell list click, a shortcut). Without this a group switch returned to an older member.
+    const where = memberOfSession(latestBoardState, visibleSession);
+    if (where !== null && where !== undefined) rememberMember(where.group.id, where.member.id);
     void checkClearedSession();
   };
 
