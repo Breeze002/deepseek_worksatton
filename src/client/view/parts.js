@@ -30,6 +30,7 @@ function Icon({ name, size = 16 }) {
     open: 'M6 3.5 11 8l-5 4.5',
     remove: 'M4 4l8 8M12 4l-8 8',
     edit: 'M3.5 12.5 4 10l7-7 2 2-7 7-2.5.5Z',
+    copy: 'M5.5 5.5h7v7h-7zM3.5 3.5h7v2M3.5 3.5v7h2',
     back: 'M10 3.5 5.5 8l4.5 4.5',
     plus: 'M8 3.5v9M3.5 8h9',
     users: 'M6 7.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4ZM2 13.2c0-1.8 1.8-2.9 4-2.9s4 1.1 4 2.9M11 6.4a1.8 1.8 0 1 0 0-3.6M12 13.2c0-1.4-.7-2.4-2-2.8',
@@ -56,7 +57,8 @@ function Icon({ name, size = 16 }) {
 
 /** One member row, shared by the board list and the sidebar focus list. */
 
-function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, onRemove, onMove, canUp, canDown, onRename, displayAlias, bundled, pending, onBundle, onUnbundle, onBundleBlank }) {
+function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, onRemove, onMove, canUp, canDown, onRename, displayAlias, bundled, pending, onBundle, onUnbundle, onBundleBlank, onCopyId }) {
+  const [copied, setCopied] = React.useState(false);
   const moveKeyDown = (event) => {
     if (onMove === undefined || event.ctrlKey !== true) return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
@@ -103,7 +105,16 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
     ),
     h(
       'span',
-      { className: 'dsc-row-actions' },
+      {
+        className: 'dsc-row-actions',
+        // An action on the row must not reach the row's own handlers: clicking "copy" or "bundle"
+        // was switching the main panel back to the board.
+        onClick: (event) => event.stopPropagation(),
+        onMouseDown: (event) => {
+          event.stopPropagation();
+          event.preventDefault();
+        },
+      },
       onUnbundle
         ? h('button', {
             type: 'button',
@@ -112,6 +123,18 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
             disabled: busy,
             onClick: () => onUnbundle(member),
           }, h(Icon, { name: 'remove', size: 12 }))
+        : null,
+      onCopyId
+        ? h('button', {
+            type: 'button',
+            className: 'dsc-icon-btn',
+            title: copied === true ? t('copied') : t('copySessionId'),
+            onClick: () => {
+              onCopyId();
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1200);
+            },
+          }, h(Icon, { name: 'copy', size: 12 }))
         : null,
       onBundleBlank
         ? h('button', {

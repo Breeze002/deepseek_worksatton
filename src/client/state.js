@@ -531,6 +531,32 @@ export const lastMemberOf = (groupId) => uiState.lastMember[groupId] ?? null;
  * it; the address is captured at module load, which runs before that.
  */
 const initialHref = typeof window === 'undefined' ? '' : window.location?.href ?? '';
+/** Copy one Session id, with the fallback browsers still need outside a secure context. */
+export const copySessionId = (sessionId) => {
+  const text = String(sessionId ?? '');
+  if (text.length === 0) return;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText !== undefined) {
+      void navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch {
+    /* fall through to the textarea route */
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  } catch {
+    /* nothing else to try */
+  }
+};
+
 export const adoptUiState = (value) => {
   if (value === null || value === undefined) return;
   const groupOrder = Array.isArray(value.groupOrder) ? value.groupOrder : [];

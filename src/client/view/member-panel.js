@@ -23,6 +23,7 @@ import {
   orderedGroups,
   rememberMember,
   getController,
+  copySessionId,
   latestBoardState,
   bundlesOf as bundlesNow,
   useUiState,
@@ -223,6 +224,7 @@ function MemberPanel() {
           },
           onUnbundle: partners.length === 0 ? undefined : () => setBundles(withoutBundle(bundles, group.id, member.id)),
           // A blank conversation in this member's workspace, added to the group and paired at once.
+          onCopyId: () => copySessionId(member.sessionId),
           onBundleBlank: () => {
             const controller = getController();
             if (controller === null || controller === undefined) return;
