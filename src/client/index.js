@@ -400,16 +400,12 @@ export async function apply(ctx) {
     if (at - clearedCheckAt < 400) return;
     clearedCheckAt = at;
     const controller = getController();
-    // Temporary probe: proves whether this page polls at all, before the Remote call.
-    console.warn('sessionCards: poll', controller === null || controller === undefined ? 'no-controller' : 'ready');
     if (controller === null || controller === undefined) return;
     try {
       const answer = await controller.takeClearPlan();
-      console.warn('sessionCards: plan answer', JSON.stringify(answer ?? null).slice(0, 120));
       const plan = answer?.plan;
       if (plan !== null && plan !== undefined) await runClear(plan);
     } catch (failure) {
-      console.warn('sessionCards: plan failed', failure instanceof Error ? failure.message : String(failure));
       publish(`sessionCardsClearHandoff=${failure instanceof Error ? failure.message : String(failure)}`.slice(0, 160));
     }
   };
