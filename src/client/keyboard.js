@@ -1,5 +1,5 @@
 /** The window keyboard layer. */
-import { bundlesOf, focusState, getCurrentShellSessionId, getGroupChat, groupMembersOf, latestBoardState, memberOfSession, lastMemberOf, noteGroupSwitch, noteReadingGesture, orderedGroups, rememberMember, setActiveGroup, setFocus, exitFocus, enterFocus, openMember, popSessionHistory, stepMember } from './state.js';
+import { bundlesOf, focusState, getCurrentShellSessionId, noticeModeOf, setNoticeMode, setNoticeSelected, chooseNotice, getGroupChat, groupMembersOf, latestBoardState, memberOfSession, lastMemberOf, noteGroupSwitch, noteReadingGesture, orderedGroups, rememberMember, setActiveGroup, setFocus, exitFocus, enterFocus, openMember, popSessionHistory, stepMember } from './state.js';
 import { openBtw } from './btw.js';
 import { revealInScroller } from './view/parts.js';
 import { nextInBundle } from '../../lib/bundle.js';
@@ -139,6 +139,33 @@ export function createKeyboardLayer(ctx, deps) {
       openMember({ id: partner.id, sessionId: partner.sessionId, alias: partner.alias });
     };
 
+    /**
+     * Alt+I (or Ctrl+Alt+I) puts the keyboard on the first notice — Tab does not reach into the
+     * member cover, and the Alt+N / Alt+Shift+N chords are taken by the desktop. Arrows then walk
+     * the notices.
+     */
+    const onNoticeKey = (event) => {
+      if (event.code !== 'KeyI' || event.metaKey === true || event.altKey !== true) return;
+      if (event.shiftKey === true) return;
+      if (event.ctrlKey === true && event.shiftKey === true) return;
+      if (noticeModeOf() === true) {
+        event.preventDefault();
+        event.stopPropagation();
+        setNoticeMode(false);
+        publish('sessionCardsNotice=mode-off'.slice(0, 120));
+        return;
+      }
+      const first = document.querySelector('.dsc-notice');
+      if (first === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // Message mode: the next Alt+digit picks the n-th notice, then returns to member digits.
+      setNoticeMode(true);
+      setNoticeSelected(first.getAttribute('data-notice-session'));
+      first.focus();
+      publish('sessionCardsNotice=mode-on'.slice(0, 120));
+    };
+
     const onGroupKey = (event) => {
       // Ctrl+Shift+digit: free of this plugin's own Alt+digit, of bare digits and of the browser's
       // own Ctrl+digit tab shortcuts.
@@ -156,6 +183,23 @@ export function createKeyboardLayer(ctx, deps) {
     const onMemberKey = (event) => {
       const combo = memberCombo(event);
       if (combo === null) return;
+      if (noticeModeOf() === true) {
+        if (combo.startsWith('digit:')) {
+          const index = Number(combo.slice('digit:'.length));
+          event.preventDefault();
+          event.stopPropagation();
+          if (index === 0) setNoticeMode(false);
+          else chooseNotice(index);
+          return;
+        }
+        if (combo === 'back') {
+          event.preventDefault();
+          event.stopPropagation();
+          setNoticeMode(false);
+          return;
+        }
+        setNoticeMode(false);
+      }
       if (combo === 'chat') {
         const group = activeGroup();
         if (group === null) return;
@@ -915,6 +959,7 @@ export function createKeyboardLayer(ctx, deps) {
       target.addEventListener('keydown', onBtwKey, true);
       target.addEventListener('keydown', onGroupKey, true);
       target.addEventListener('keydown', onMemberKey, true);
+      target.addEventListener('keydown', onNoticeKey, true);
       target.addEventListener('keydown', onBundleKey, true);
       target.addEventListener('keydown', onQuestionKey, true);
       target.addEventListener('keydown', onScrollKey, true);
@@ -928,6 +973,7 @@ export function createKeyboardLayer(ctx, deps) {
         target.removeEventListener('keydown', onBtwKey, true);
         target.removeEventListener('keydown', onGroupKey, true);
         target.removeEventListener('keydown', onMemberKey, true);
+        target.removeEventListener('keydown', onNoticeKey, true);
         target.removeEventListener('keydown', onBundleKey, true);
         target.removeEventListener('keydown', onQuestionKey, true);
         target.removeEventListener('keydown', onScrollKey, true);

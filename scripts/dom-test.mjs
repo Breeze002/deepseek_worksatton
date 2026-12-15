@@ -639,6 +639,159 @@ check('a member waiting on you shows the warning dot', badgeOf('beta')?.classLis
 check('with its label', rowOf('beta')?.textContent.includes('statusWaiting') === true, rowOf('beta')?.textContent);
 check('nothing is marked unread while you are just watching', badgeOf('alpha')?.querySelector('.dsc-unread') === null && badgeOf('beta')?.querySelector('.dsc-unread') === null);
 
+console.log('notices: thinking, waiting and finished conversations appear beside the reader');
+const noticeEntry = registered.find((entry) => entry.name === 'shell.overlay');
+check('the notice overlay is registered', noticeEntry !== undefined);
+const noticeHost = document.createElement('div');
+document.body.appendChild(noticeHost);
+const noticeRoot = createRoot(noticeHost);
+if (noticeEntry !== undefined) {
+  await React.act(async () => {
+    noticeRoot.render(React.createElement(noticeEntry.component, slotProps));
+  });
+  await tick(80);
+}
+check(
+  'the stack is mounted and empty before anything happens',
+  document.querySelector('.dsc-notice-stack') !== null && document.querySelector('.dsc-notice') === null,
+);
+const noticeTexts = () => [...document.querySelectorAll('.dsc-notice')].map((node) => node.textContent.trim());
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 }, running: true },
+    'session-bbb': { id: 'session-bbb', running: true },
+  });
+});
+await tick(80);
+check(
+  'both running conversations get a thinking notice, the one on screen included',
+  document.querySelectorAll('.dsc-notice.is-running').length === 2,
+  JSON.stringify(noticeTexts()),
+);
+const storedNotices = JSON.parse(window.sessionStorage.getItem('dsc.notices.v1') ?? '[]');
+check(
+  'the notice list is written to storage so a reload keeps it',
+  storedNotices.some((entry) => entry.sessionId === 'session-bbb'),
+  JSON.stringify(storedNotices.map((entry) => entry.sessionId)),
+);
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 }, running: true },
+    'session-bbb': { id: 'session-bbb', completed: true },
+  });
+});
+await tick(80);
+const finished = [...document.querySelectorAll('.dsc-notice.is-done')].find((node) => node.textContent.includes('beta'));
+check('when it finishes the notice is marked done', finished !== undefined, JSON.stringify(noticeTexts()));
+const openedBeforeDoneClick = opened.length;
+await React.act(async () => {
+  finished?.click();
+});
+check('clicking the finished notice opens the conversation', opened.at(-1) === 'session-bbb' && opened.length === openedBeforeDoneClick + 1, JSON.stringify(opened.slice(-2)));
+await tick(80);
+check('the finished notice stays after the click', [...document.querySelectorAll('.dsc-notice.is-done')].some((node) => node.textContent.includes('beta')));
+await React.act(async () => {
+  publishSessions({ 'session-bbb': { id: 'session-bbb', retainedBy: { mainView: 1 }, completed: true } });
+});
+await tick(80);
+check('switching into the finished conversation keeps its notice', [...document.querySelectorAll('.dsc-notice.is-done')].some((node) => node.textContent.includes('beta')));
+// Replying starts a new run: the finished notice gives way to a thinking one.
+await React.act(async () => {
+  publishSessions({ 'session-bbb': { id: 'session-bbb', retainedBy: { mainView: 1 }, running: true } });
+});
+await tick(80);
+check(
+  'a reply turns the finished notice into a thinking one',
+  [...document.querySelectorAll('.dsc-notice.is-running')].some((node) => node.textContent.includes('beta'))
+    && document.querySelectorAll('.dsc-notice.is-done').length === 0,
+  JSON.stringify(noticeTexts()),
+);
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 }, running: true },
+    'session-bbb': { id: 'session-bbb', retainedBy: { mainView: 1 }, running: true },
+  });
+});
+await tick(80);
+check(
+  'the conversation on screen keeps its thinking notice too',
+  document.querySelectorAll('.dsc-notice.is-running').length === 2,
+  JSON.stringify(noticeTexts()),
+);
+
+// Two notices, then the arrow keys walk between them and a click opens the focused one.
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', running: true },
+    'session-bbb': { id: 'session-bbb', running: true },
+  });
+});
+await tick(80);
+const noticeButtons = [...document.querySelectorAll('.dsc-notice')];
+check('every running member gets a notice', noticeButtons.length === 2, String(noticeButtons.length));
+noticeButtons[0].focus();
+key(noticeButtons[0], { key: 'ArrowRight', code: 'ArrowRight' });
+await tick(40);
+check('ArrowRight moves to the next notice', document.activeElement === noticeButtons[1], document.activeElement?.className ?? 'none');
+key(noticeButtons[1], { key: 'ArrowLeft', code: 'ArrowLeft' });
+await tick(40);
+check('ArrowLeft moves back', document.activeElement === noticeButtons[0]);
+const arrowTarget = noticeButtons[0].getAttribute('data-notice-session');
+const openedBeforeArrow = opened.length;
+await React.act(async () => {
+  document.activeElement?.click();
+});
+check('opening the focused notice opens that Session', opened.length === openedBeforeArrow + 1 && opened.at(-1) === arrowTarget, JSON.stringify(opened.slice(-2)));
+check('and the notice stays', document.querySelectorAll('.dsc-notice').length === 2);
+document.activeElement?.blur?.();
+key(document.body, { key: 'i', code: 'KeyI', altKey: true });
+await tick(40);
+check(
+  'Alt+I focuses the first notice',
+  document.activeElement !== null && document.activeElement.classList.contains('dsc-notice'),
+  document.activeElement?.className ?? 'none',
+);
+check('message mode numbers the notices', document.querySelectorAll('.dsc-notice-index').length === 2);
+const pickTarget = document.querySelector('.dsc-notice')?.getAttribute('data-notice-session') ?? '';
+check(
+  'and the first notice carries the highlight box',
+  document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === pickTarget,
+  document.querySelector('.dsc-notice.is-selected')?.className ?? 'none',
+);
+const openedBeforePick = opened.length;
+key(document.body, { key: '1', code: 'Digit1', altKey: true });
+await tick(120);
+check(
+  'Alt+1 in message mode opens the first notice',
+  opened.length === openedBeforePick + 1 && opened.at(-1) === pickTarget,
+  JSON.stringify(opened.slice(-2)),
+);
+check('picking keeps message mode on', document.querySelectorAll('.dsc-notice-index').length === 2);
+check('picking keeps the notice too', document.querySelectorAll('.dsc-notice').length === 2);
+check(
+  'the picked notice keeps the highlight box after the jump',
+  document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === pickTarget,
+  document.querySelector('.dsc-notice.is-selected')?.className ?? 'none',
+);
+const secondTarget = document.querySelector('.dsc-notice')?.getAttribute('data-notice-session') ?? '';
+const openedBeforeSecond = opened.length;
+key(document.body, { key: '1', code: 'Digit1', altKey: true });
+await tick(120);
+check(
+  'a second Alt+1 picks the notice again',
+  opened.length === openedBeforeSecond + 1 && opened.at(-1) === secondTarget,
+  JSON.stringify(opened.slice(-2)),
+);
+key(document.body, { key: 'i', code: 'KeyI', altKey: true });
+await tick(40);
+check('Alt+I again leaves message mode', document.querySelectorAll('.dsc-notice-index').length === 0);
+
+// Put the keyboard back on alpha: the notice click above selected beta, and this next check is
+// about looking at somebody else while beta finishes.
+await React.act(async () => {
+  rowOf('alpha').querySelector('.dsc-row-main').click();
+});
+await tick(60);
 console.log('board: a member that finished while you looked elsewhere is marked');
 await React.act(async () => {
   publishSessions({
@@ -711,6 +864,14 @@ check(
 const coverMemberRows = cover === null ? [] : [...cover.querySelectorAll('.dsc-row')].filter((row) => !row.textContent.includes('groupChat'));
 check('and lists every member', coverMemberRows.length === 2, String(coverMemberRows.length));
 check('with their run status', cover !== null && cover.querySelectorAll('.dsc-badge.is-running').length === 1);
+check('the cover has a status half below the list', cover !== null && cover.querySelector('.dsc-mp-notices') !== null);
+const statusNotices = cover === null ? [] : [...cover.querySelectorAll('.dsc-mp-notices .dsc-notice')];
+check(
+  'a waiting conversation is listed in that half',
+  statusNotices.some((node) => node.textContent.includes('beta')),
+  statusNotices.map((node) => node.textContent).join(' | '),
+);
+check('the floating stack steps aside while the cover is open', document.querySelector('.dsc-notice-stack') === null);
 check('and a switch back to the shipped session list', cover !== null && cover.querySelector('.dsc-mp-switch') !== null);
 await React.act(async () => {
   cover?.querySelector('.dsc-mp-switch')?.click();

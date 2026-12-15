@@ -48,6 +48,13 @@ const zh = {
   bundleBlank: '捆绑一个空白对话',
   copySessionId: '复制会话 ID',
   copied: '已复制',
+  noticeLabel: '已完成的消息',
+  noticeDone: '已完成',
+  noticeRunning: '思考中',
+  noticeWaiting: '等你回复',
+  noticeUnknown: '会话',
+  noticeJumpHint: 'Alt+I 进入 · ←/→ 切换 · 回车跳转',
+  noticeModeHint: '按 Alt+数字选择消息',
   bundlePickCancel: '取消捆绑',
   unbundle: '解绑',
   renamePrompt: '给这个成员起个新名字',
@@ -129,6 +136,13 @@ const en = {
   bundleBlank: 'Bundle a blank conversation',
   copySessionId: 'Copy Session ID',
   copied: 'Copied',
+  noticeLabel: 'Finished conversations',
+  noticeDone: 'Finished',
+  noticeRunning: 'Thinking',
+  noticeWaiting: 'Waiting for you',
+  noticeUnknown: 'Session',
+  noticeJumpHint: 'Alt+I to enter · ←/→ to move · Enter to open',
+  noticeModeHint: 'Alt+digit to pick a message',
   bundlePickCancel: 'Cancel bundling',
   unbundle: 'Unbundle',
   renamePrompt: 'New name for this member',
@@ -183,7 +197,7 @@ const en = {
 };
 
 
-import { CARD_CSS } from './styles.js';
+import { CARD_CSS, NOTICE_CSS } from './styles.js';
 import { NS, PANEL_ID } from './constants.js';
 import { Board } from './view/board.js';
 import { SidebarEntry } from './view/entry.js';
@@ -192,9 +206,10 @@ import { PanelBoundary, createPublisher, setReportDiagnostic } from './diagnosti
 // Re-exported so a test binds to the marker slot instead of hard-coding a second copy of the name;
 // the previous copy (`contextMenu.content`) is exactly what made this invisible.
 export { MARKER_SLOT } from './diagnostics.js';
-import { activeGroupHasSession, Controller, currentSessionIdOf, describeFollow, rememberMember, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
+import { activeGroupHasSession, Controller, currentSessionIdOf, describeFollow, rememberMember, memberStatus, sessionStatusOf, noticeFor, orderedNotices, setNoticeMode, setNoticeSelected, pushNotice, dismissNoticeFor, nextNoticeOf, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
 import { createKeyboardLayer } from './keyboard.js';
 import { BtwOverlay } from './btw.js';
+import { NoticeStack } from './view/notify.js';
 import { createReadingMemory } from './reading.js';
 import { createGroupChat } from './chat.js';
 import { createFocusKeeper, pullFocusToComposer } from './focus-left.js';
@@ -217,6 +232,12 @@ export async function apply(ctx) {
     document.head.appendChild(style);
     return () => style.remove();
   }, 'session-cards: card styles');
+  ctx.effect(() => {
+    const style = document.createElement('style');
+    style.textContent = NOTICE_CSS;
+    document.head.appendChild(style);
+    return () => style.remove();
+  }, 'session-cards: notice styles');
 
   const t = ctx.locale.bind(NS);
 
@@ -249,6 +270,16 @@ export async function apply(ctx) {
     ),
   );
 
+  // Finished-conversation notices: bottom-left, over whatever panel is showing. The opener lives
+  // inside the wiring try-block below, so the slot calls it through this stable forwarding cell.
+  let onNoticeOpen = () => {};
+  ctx.slots.inject('shell.overlay', () =>
+    ctx.slots.register(
+      { name: 'shell.overlay', id: `${PANEL_ID}-notices`, locale: NS },
+      () => h(PanelBoundary, null, h(NoticeStack, { t, onOpen: (notice) => onNoticeOpen(notice) })),
+    ),
+  );
+
   // Readiness marker: an inert keyed contribution nobody dispatches, so it renders nothing while
   // Client inspection can still report what this half reached — including optional wiring errors.
   const publish = createPublisher(ctx);
@@ -278,6 +309,63 @@ export async function apply(ctx) {
     /* a host without a window is fine */
   }
 
+  // The status each member had on the previous look, so only real transitions make news.
+  const lastStatusKind = new Map();
+  /**
+   * Mirror every member's state into the bottom-left notices.
+   *
+   * A conversation that is thinking shows at once and stays; when it finishes, its entry turns
+   * `done`; opening that conversation removes it. Members already finished when the page opened
+   * are recorded silently, so a reload does not flood the corner.
+   */
+  const traceFinished = (byId, visible) => {
+    const groups = latestBoardState?.data?.groups ?? [];
+    for (const group of groups) {
+      if (group.archived === true) continue;
+      for (const member of group.members ?? []) {
+        // The list snapshot has neither `completed` nor `pendingInteraction`; the shell's status
+        // store does, and without it a finished reply looked idle and the notice vanished.
+        const status = sessionStatusOf(member.sessionId);
+        const raw = byId?.[member.sessionId];
+        const view = status === null || raw === undefined
+          ? byId
+          : {
+            ...byId,
+            [member.sessionId]: {
+              ...raw,
+              running: status.running === true,
+              pendingInteraction: status.pendingInteraction ?? null,
+              completed: status.completionUnread === true,
+            },
+          };
+        const kind = memberStatus(member, view).kind;
+        const previous = lastStatusKind.get(member.id);
+        lastStatusKind.set(member.id, kind);
+        const base = {
+          sessionId: member.sessionId,
+          memberId: member.id,
+          alias: member.alias,
+          groupId: group.id,
+          groupName: group.name,
+        };
+        const existing = noticeFor(member.sessionId);
+        if (kind === 'running') {
+          // A new run is the reader replying: the finished notice gives way to a thinking one. The
+          // conversation on screen counts too — its notice shows while it is thinking.
+          if (existing !== null && existing.phase !== 'running') dismissNoticeFor(member.sessionId);
+          pushNotice({ ...base, phase: 'running' });
+        } else if (kind === 'waiting') {
+          pushNotice({ ...base, phase: 'waiting' });
+        } else if (kind === 'done') {
+          if (previous !== undefined && previous !== 'done') pushNotice({ ...base, phase: 'done' });
+        } else if (previous !== undefined) {
+          // Back to idle: a finished notice waits for the reply; anything else is cleared.
+          if (existing?.phase !== 'done') dismissNoticeFor(member.sessionId);
+        }
+      }
+    }
+  };
+
   const syncSessions = () => {
     sessionList ??= ctx.get('sessions')?.list;
     if (sessionList === undefined || sessionList === null) return;
@@ -292,6 +380,7 @@ export async function apply(ctx) {
     setSessionIndex(byId);
     const visibleSession = currentSessionIdOf(byId);
     setCurrentShellSessionId(visibleSession);
+    traceFinished(byId, visibleSession);
     // The Session on screen is the group's remembered place, however it was opened (a row click, a
     // shell list click, a shortcut). Without this a group switch returned to an older member.
     const where = memberOfSession(latestBoardState, visibleSession);
@@ -559,6 +648,20 @@ export async function apply(ctx) {
     pullFocusToComposer();
   };
 
+  /**
+   * Open a finished conversation from its notice and clear the notice.
+   *
+   * A function declaration on purpose: the overlay slot can render before this part of `apply`
+   * runs, and a `const` arrow was then in its temporal dead zone.
+   */
+  function openFromNotice(notice) {
+    // Opening the conversation does not consume its notice: only replying (the next run) does, so a
+    // click, a keyboard pick and any other route in leave the notice where it is.
+    const found = memberOfSession(latestBoardState, notice?.sessionId);
+    if (found !== null && found !== undefined) openMember(found.member);
+  }
+  onNoticeOpen = openFromNotice;
+
   const enterFocusImpl = (options) => {
     keysStoodDown = false;
     setFocus({ on: true });
@@ -579,6 +682,16 @@ export async function apply(ctx) {
     enterFocus: enterFocusImpl,
     exitFocus: exitFocusImpl,
     openMember,
+    jumpNotice: () => {
+      const notice = nextNoticeOf();
+      if (notice !== null) openFromNotice(notice);
+    },
+    chooseNotice: (index) => {
+      const notice = orderedNotices()[index - 1];
+      if (notice === undefined) return;
+      setNoticeSelected(notice.sessionId);
+      openFromNotice(notice);
+    },
     // Writes go through the plugin's own unit, never through the board snapshot.
     renameMember: (groupId, memberId, alias) => {
       const controller = getController();

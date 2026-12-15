@@ -127,7 +127,13 @@ export const CSS = [
   '.dsc-mp-order{flex:none;border:0;background:transparent;color:var(--dsw-alias-label-caption,GrayText);font-size:9px;'
     + 'line-height:1;padding:3px 4px;border-radius:4px;cursor:pointer}',
   '.dsc-mp-order:hover{background:var(--dsw-alias-bg-hover,rgba(127,127,127,.14));color:var(--dsw-alias-label-primary,CanvasText)}',
-  '.dsc-mp-list{flex:1;min-height:0;overflow-y:auto;padding:4px 4px 8px}',
+  '.dsc-mp-list{flex:3 1 0;min-height:0;overflow-y:auto;padding:4px 4px 8px}',
+  '.dsc-mp-notices{flex:7 1 0;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding:4px 4px 6px;'
+    + 'border-top:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18))}',
+  '.dsc-mp-notices-title{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;'
+    + 'color:var(--dsw-alias-label-caption,GrayText);padding:4px 6px 2px}',
+  '.dsc-mp-notices-hint{font-weight:400;text-transform:none;opacity:.7}',
+  '.dsc-mp-notices .dsc-notice{width:100%;box-sizing:border-box}',
   '.dsc-mp-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 10px;'
     + 'border-top:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18))}',
   '.dsc-mp-nav{flex:none;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-caption,GrayText);cursor:pointer;padding:2px 6px}',
@@ -189,6 +195,7 @@ export const CSS = [
   '.dsc-side-groups{display:flex;flex-wrap:wrap;gap:4px;padding:0 8px 6px}',
   '.dsc-side-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px;padding:0 6px}',
   '.dsc-side .dsc-row:hover,.dsc-side .dsc-row.is-active{background:var(--dsw-specific-sidebar-glass-hover,var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.14)))}',
+  '.dsc-mp-version{font-size:10.5px;color:var(--dsw-alias-label-caption,GrayText);opacity:.7;margin:auto 6px 0 auto}',
   '.dsc-side-hint{margin:auto 0 0;padding:8px 10px 0;font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-caption,GrayText)}',
 ].join('\n');
 
@@ -197,3 +204,25 @@ export const CSS = [
  * silhouette distinct from the neighbouring 2x2 workbench glyph. Inherits the sidebar's
  * text colour through `currentColor`.
  */
+
+/**
+ * The bottom-left notices ride in the shell overlay, which can be mounted while neither the board nor
+ * the member panel is: their styles are injected globally instead of by a panel.
+ */
+export const NOTICE_CSS = [
+  '.dsc-notice-stack{position:fixed;left:14px;bottom:14px;z-index:2147483000;display:flex;flex-direction:column-reverse;gap:6px;max-width:280px;pointer-events:none}',
+  '.dsc-notice{pointer-events:auto;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;'
+    + 'border:.5px solid var(--dsw-alias-border-l3,LightGray);background:var(--dsw-alias-bg-layer-1,Canvas);'
+    + 'color:var(--dsw-alias-label-primary,CanvasText);font:inherit;font-size:12px;cursor:pointer;text-align:left;'
+    + 'box-shadow:0 4px 14px rgba(0,0,0,.18)}',
+  '.dsc-notice:focus-visible,.dsc-notice.is-selected{outline:2px solid var(--dsw-alias-state-business-primary,#2f6fed);outline-offset:1px;'
+    + 'background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2f6fed) 10%,var(--dsw-alias-bg-layer-1,Canvas))}',
+  '.dsc-notice-index{flex:none;min-width:14px;height:14px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;color:var(--dsw-alias-label-on-color,#fff);background:var(--dsw-alias-state-business-primary,#2f6fed)}',
+  '.dsc-notice-dot{width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-label-secondary,Gray);flex:none}',
+  '.dsc-notice.is-running .dsc-notice-dot{background:var(--dsw-alias-state-business-primary,#2f6fed)}',
+  '.dsc-notice.is-waiting .dsc-notice-dot{background:var(--dsw-alias-state-warn-primary,#d97706)}',
+  '.dsc-notice.is-done .dsc-notice-dot{background:var(--dsw-static-amber-400,#eab308)}',
+  '.dsc-notice-text{display:flex;flex-direction:column;min-width:0;gap:1px}',
+  '.dsc-notice-alias{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+  '.dsc-notice-group{font-size:11px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+].join('\n');

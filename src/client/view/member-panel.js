@@ -11,6 +11,7 @@ import { NS } from '../constants.js';
 import { CSS } from '../styles.js';
 import { Glyph, Icon, MemberRow } from './parts.js';
 import { displayRows, rowAlias, withBundle, withoutBundle } from '../../../lib/bundle.js';
+import { NoticeItems } from './notify.js';
 import {
   focusCtx,
   focusState,
@@ -25,6 +26,9 @@ import {
   getController,
   copySessionId,
   latestBoardState,
+  memberOfSession,
+  dismissNoticeFor,
+  setCoverOpen,
   bundlesOf as bundlesNow,
   useUiState,
   setBundles,
@@ -37,12 +41,15 @@ import {
   useControllerState,
   useSessionIndex,
   useUnread,
+  useNoticeMode,
 } from '../state.js';
 
 const h = React.createElement;
 
 /** The sidebar region the shell's session browser occupies (hashed classes keep their readable part). */
 const regionElement = () => document.querySelector('[class*="regionArea"]') ?? null;
+
+const PLUGIN_VERSION = typeof __DSH_PLUGIN_VERSION__ === 'undefined' ? 'dev' : __DSH_PLUGIN_VERSION__;
 
 function MemberPanel() {
   const ctx = focusCtx;
@@ -51,6 +58,7 @@ function MemberPanel() {
   const state = useControllerState(active);
   const sessions = useSessionIndex();
   const unread = useUnread();
+  const noticeMode = useNoticeMode();
   const focus = focusState;
   const [dismissed, setDismissed] = React.useState(false);
   const [box, setBox] = React.useState(null);
@@ -104,6 +112,12 @@ function MemberPanel() {
       observer?.disconnect();
     };
   }, [visible, currentSession]);
+
+  const coverOn = visible === true && box !== null && box.width >= 80;
+  React.useEffect(() => {
+    setCoverOpen(coverOn);
+  }, [coverOn]);
+  React.useEffect(() => () => setCoverOpen(false), []);
 
   if (visible !== true || box === null || box.width < 80) return null;
 
@@ -258,10 +272,31 @@ function MemberPanel() {
         });
       }),
     ),
+    // The status half: finished / thinking conversations, below the member list, separated by a line.
+    h(
+      'div',
+      { className: 'dsc-mp-notices' },
+      h(
+        'div',
+        { className: 'dsc-mp-notices-title' },
+        h('span', null, t('noticeLabel')),
+        h('span', { className: 'dsc-mp-notices-hint' }, noticeMode === true ? t('noticeModeHint') : t('noticeJumpHint')),
+      ),
+      h(NoticeItems, {
+        t,
+        onOpen: (notice) => {
+          const found = memberOfSession(state, notice?.sessionId);
+          if (found !== null && found !== undefined) openMember(found.member);
+          if (typeof notice?.sessionId === 'string') dismissNoticeFor(notice.sessionId);
+        },
+      }),
+    ),
     h(
       'div',
       { className: 'dsc-mp-foot' },
       h('span', { className: 'dsc-side-hint' }, t('focusHint')),
+      // Which build this page is running: the answer to "did the refresh load the new client?".
+      h('span', { className: 'dsc-mp-version', title: PLUGIN_VERSION }, `v${PLUGIN_VERSION}`),
       h(
         'button',
         { type: 'button', className: 'dsc-mp-nav', onClick: () => stepMember(1), title: t('nextMember') },

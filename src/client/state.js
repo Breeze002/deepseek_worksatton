@@ -1,6 +1,7 @@
 /** Controller, its hooks, the focus store and the navigation actions. */
 import React from 'react';
 import { displayRows } from '../../lib/bundle.js';
+import { attentionOrder, dismissNotice, nextNotice, noteFinished } from '../../lib/notify.js';
 
 const h = React.createElement;
 
@@ -441,6 +442,17 @@ const publishUnread = (next) => {
   for (const listener of unreadListeners) listener();
 };
 export const useUnread = () => React.useSyncExternalStore(unreadStore.subscribe, unreadStore.getSnapshot);
+/**
+ * The shell's per-Session status store (running / pendingInteraction / completionUnread), captured
+ * by the always-mounted sidebar entry. The Session list itself carries neither `completed` nor
+ * `pendingInteraction`, so "the reply finished" was invisible without it.
+ */
+let sessionStatuses = null;
+export const setSessionStatuses = (map) => {
+  sessionStatuses = map instanceof Map ? map : null;
+};
+export const sessionStatusOf = (sessionId) => sessionStatuses?.get?.(sessionId) ?? null;
+
 // A member whose current "done" state was already acknowledged must not be marked unread again by
 // a later store update; leaving "done" (a new run) makes the next completion news again.
 const seenDone = new Set();
@@ -464,6 +476,115 @@ export const noteMemberStatus = (memberId, kind, viewing) => {
   }
   if (unreadState[memberId] !== true) publishUnread({ ...unreadState, [memberId]: true });
 };
+
+// --- QQ-style notices: a Session finished a reply while you were looking elsewhere ---------------
+const NOTICE_STORE = 'dsc.notices.v1';
+/** Restore the notice list after a reload: it is the reader's running record, not a cache. */
+const loadNotices = () => {
+  try {
+    if (typeof window === 'undefined' || window.sessionStorage === undefined) return [];
+    const raw = window.sessionStorage.getItem(NOTICE_STORE);
+    if (raw === null) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) !== true) return [];
+    return parsed.filter((entry) => typeof entry?.sessionId === 'string' && typeof entry?.phase === 'string');
+  } catch {
+    return [];
+  }
+};
+let noticeState = loadNotices();
+const noticeListeners = new Set();
+const noticeStore = {
+  subscribe: (listener) => {
+    noticeListeners.add(listener);
+    return () => noticeListeners.delete(listener);
+  },
+  getSnapshot: () => noticeState,
+};
+const publishNotices = (next) => {
+  noticeState = next;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage !== undefined) {
+      window.sessionStorage.setItem(NOTICE_STORE, JSON.stringify(next));
+    }
+  } catch {
+    /* storage unavailable: the notices still work for this page */
+  }
+  for (const listener of noticeListeners) listener();
+};
+export const useNotifications = () => React.useSyncExternalStore(noticeStore.subscribe, noticeStore.getSnapshot);
+// The left cover lists the members; while it is on screen the notices live below it instead of
+// floating over the shell, so the two never cover each other.
+let coverOpen = false;
+const coverListeners = new Set();
+export const setCoverOpen = (open) => {
+  const next = open === true;
+  if (coverOpen === next) return;
+  coverOpen = next;
+  for (const listener of coverListeners) listener();
+};
+export const useCoverOpen = () => React.useSyncExternalStore(
+  (listener) => {
+    coverListeners.add(listener);
+    return () => coverListeners.delete(listener);
+  },
+  () => coverOpen,
+);
+
+export const pushNotice = (notice) => {
+  // The same state reported every tick must not re-render the stack or move the entry.
+  const existing = noticeState.find((entry) => entry.sessionId === notice?.sessionId);
+  if (existing !== undefined && existing.phase === notice.phase && existing.alias === notice.alias
+    && existing.groupName === notice.groupName) return;
+  const next = noteFinished(noticeState, notice);
+  if (next === noticeState) return;
+  publishNotices(next);
+};
+export const dismissNoticeFor = (sessionId) => {
+  const next = dismissNotice(noticeState, sessionId);
+  if (next.length === noticeState.length) return;
+  publishNotices(next);
+};
+export const nextNoticeOf = () => nextNotice(noticeState);
+export const noticeFor = (sessionId) => noticeState.find((notice) => notice.sessionId === sessionId) ?? null;
+/** Notices in the order they are shown and numbered: waiting, finished, then still thinking. */
+export const orderedNotices = () => attentionOrder(noticeState);
+
+// "Notice mode": Alt+I turns the member digits into notice digits for one pick.
+let noticeMode = false;
+const noticeModeListeners = new Set();
+export const setNoticeMode = (on) => {
+  const next = on === true;
+  if (noticeMode === next) return;
+  noticeMode = next;
+  if (next !== true) setNoticeSelected(null);
+  for (const listener of noticeModeListeners) listener();
+};
+// Which notice was picked or walked to: it keeps a highlight box so the reader can see where the
+// next Alt+digit will go even after the conversation opened.
+let noticeSelected = null;
+const noticeSelectedListeners = new Set();
+export const setNoticeSelected = (sessionId) => {
+  const next = sessionId === undefined || sessionId === null ? null : String(sessionId);
+  if (noticeSelected === next) return;
+  noticeSelected = next;
+  for (const listener of noticeSelectedListeners) listener();
+};
+export const useNoticeSelected = () => React.useSyncExternalStore(
+  (listener) => {
+    noticeSelectedListeners.add(listener);
+    return () => noticeSelectedListeners.delete(listener);
+  },
+  () => noticeSelected,
+);
+export const noticeModeOf = () => noticeMode;
+export const useNoticeMode = () => React.useSyncExternalStore(
+  (listener) => {
+    noticeModeListeners.add(listener);
+    return () => noticeModeListeners.delete(listener);
+  },
+  () => noticeMode,
+);
 
 // --- wiring: index.js installs the controller and the focus-mode navigation implementations ---
 export const setController = (next) => {
@@ -496,6 +617,8 @@ let navActions = {
   openMember: () => {},
   persistUi: () => {},
   renameMember: () => {},
+  jumpNotice: () => {},
+  chooseNotice: () => {},
 };
 export const setNavActions = (actions) => {
   navActions = actions;
@@ -503,6 +626,8 @@ export const setNavActions = (actions) => {
 export const enterFocus = (options) => navActions.enterFocus(options);
 export const exitFocus = () => navActions.exitFocus();
 export const openMember = (member) => navActions.openMember(member);
+export const jumpNotice = () => navActions.jumpNotice();
+export const chooseNotice = (index) => navActions.chooseNotice(index);
 /**
  * The plugin's own view state: the order the reader put the groups in, and the member each group was
  * last switched to. Kept in memory and persisted through `navActions.persistUi` — the board snapshot

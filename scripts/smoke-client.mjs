@@ -187,6 +187,8 @@ if (mounted.id !== 'dsh-session-cards') {
 
 const exported = mounted.factory((specifier) => {
   if (specifier === 'react' || specifier === 'react/jsx-runtime') return fakeReact;
+  // The notice stack portals onto <body>; outside a document it just renders in place.
+  if (specifier === 'react-dom') return { createPortal: (children) => children };
   throw new Error(`unexpected require: ${specifier}`);
 });
 

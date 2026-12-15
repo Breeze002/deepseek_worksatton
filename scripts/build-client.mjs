@@ -10,7 +10,7 @@
  *   node scripts/build-client.mjs           build once
  *   node scripts/build-client.mjs --watch   rebuild on change
  */
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
@@ -49,6 +49,8 @@ const emitPlugin = {
   },
 };
 
+const version = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8')).version;
+
 const options = {
   entryPoints: [ENTRY],
   bundle: true,
@@ -56,7 +58,8 @@ const options = {
   platform: 'browser',
   target: ['es2022'],
   minify: true,
-  external: ['react'],
+  external: ['react', 'react-dom'],
+  define: { __DSH_PLUGIN_VERSION__: JSON.stringify(version) },
   loader: { '.js': 'jsx' },
   write: false,
   logLevel: 'warning',

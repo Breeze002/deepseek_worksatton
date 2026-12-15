@@ -9,6 +9,7 @@ import { CardStore } from '../lib/store.js';
 import { archivedIdsOf, withoutArchived, createArchivedReader } from '../lib/archived.js';
 import { createClearRegistry, decideClear, membershipTransfer } from '../lib/clear.js';
 import { displayRows, nextInBundle, partnerOf, partnerSessionOf, partnersOf, replaceInBundle, rowAlias, withBundle, withoutBundle } from '../lib/bundle.js';
+import { attentionOrder, dismissNotice, nextNotice, noteFinished } from '../lib/notify.js';
 import { answerTextOf, buildBtwPrompt, childSessionDirNames, filterExistingChildren, mayRemoveChildDir, rosterFromDescendants, sessionsRootPath } from '../lib/btw.js';
 import { newId } from '../lib/model.js';
 
@@ -107,6 +108,25 @@ check('and the row still names its partners', clearedRows.length === 1 && rowAli
 check('replacing an unpaired member changes nothing', JSON.stringify(replaceInBundle(three, 'g1', 'm8', 'm9')) === JSON.stringify(three));
 
 check('unbundling drops the whole list', displayRows(groupWith, unpaired).length === 3 && partnerOf(unpaired, 'g1', 'm1') === null);
+
+const n0 = noteFinished([], { sessionId: 's1', alias: '甲', groupName: 'G' });
+check('a finished conversation becomes a notice', n0.length === 1 && n0[0].sessionId === 's1', JSON.stringify(n0));
+const n1 = noteFinished(n0, { sessionId: 's2', alias: '乙', groupName: 'G' });
+check('a newer notice goes first', n1.length === 2 && n1[0].sessionId === 's2', JSON.stringify(n1.map((n) => n.sessionId)));
+const n2 = noteFinished(n1, { sessionId: 's1', alias: '甲', groupName: 'G' });
+check('the same conversation keeps one notice, moved to the front', n2.length === 2 && n2[0].sessionId === 's1', JSON.stringify(n2.map((n) => n.sessionId)));
+check('a jump takes the newest notice', nextNotice(n2)?.sessionId === 's1');
+check('dismissing removes only that notice', dismissNotice(n2, 's1').length === 1 && dismissNotice(n2, 's1')[0].sessionId === 's2');
+check('an empty list jumps nowhere', nextNotice([]) === null);
+const mixed = [
+  { sessionId: 'r1', phase: 'running' },
+  { sessionId: 'w1', phase: 'waiting' },
+  { sessionId: 'd1', phase: 'done' },
+  { sessionId: 'w2', phase: 'waiting' },
+];
+check('the notice waiting for an answer comes first', attentionOrder(mixed)[0].sessionId === 'w1' && attentionOrder(mixed)[1].sessionId === 'w2', JSON.stringify(attentionOrder(mixed).map((n) => n.sessionId)));
+check('finished before still thinking', attentionOrder(mixed)[2].sessionId === 'd1' && attentionOrder(mixed)[3].sessionId === 'r1');
+check('a jump takes a waiting notice before a thinking one', nextNotice(mixed)?.sessionId === 'w1');
 
 check('the model for the new Session is kept separately', modeled.takeModel()?.provider === 'p' && modeled.takeModel() === null);
 
