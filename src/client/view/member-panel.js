@@ -224,7 +224,9 @@ function MemberPanel() {
           },
           onUnbundle: partners.length === 0 ? undefined : () => setBundles(withoutBundle(bundles, group.id, member.id)),
           // A blank conversation in this member's workspace, added to the group and paired at once.
-          onCopyId: () => copySessionId(member.sessionId),
+          // A bundled row carries several Sessions: copy them all, one per line, so every id in the
+          // row is obtainable (the single button used to hand out the primary one only).
+          onCopyId: () => copySessionId(inRow.map((candidate) => candidate.sessionId).join('\n')),
           onBundleBlank: () => {
             const controller = getController();
             if (controller === null || controller === undefined) return;

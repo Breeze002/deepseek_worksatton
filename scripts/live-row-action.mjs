@@ -22,10 +22,10 @@ try {
   await page.waitForTimeout(2200);
   console.log('BEFORE', JSON.stringify(await state()));
   const clicked = await page.evaluate(() => {
-    const row = [...document.querySelectorAll('.dsc-member-panel .dsc-row')].find((entry) => !entry.textContent.includes('Group chat'));
-    const button = row?.querySelector('.dsc-row-actions button');
+    const row = [...document.querySelectorAll('.dsc-member-panel .dsc-row')].find((entry) => !entry.textContent.includes('Group chat') && (entry.querySelector('.dsc-row-alias')?.textContent ?? '').includes(' + '));
+    const button = row?.querySelector('button[title="复制会话 ID"], button[title="Copy Session ID"]');
     button?.click();
-    return button !== undefined;
+    return { found: button !== undefined, title: button?.getAttribute('title') ?? '' };
   });
   await page.waitForTimeout(1200);
   console.log('CLICKED', clicked, 'AFTER', JSON.stringify(await state()));
