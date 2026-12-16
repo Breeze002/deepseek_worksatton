@@ -29,6 +29,7 @@ export function createReadingMemory(deps) {
   let current = null;
   let pinned = null; // session whose place is held: after sending, and wherever the user scrolls to
   let ourWrite = false; // a scroll event we caused ourselves must not be read as the user's
+  let remountAt = 0; // when the conversation's scroller was replaced and started from 0
   let userDriving = false; // a scroll gesture is in flight, so the reader owns the place
   let userDrivingTimer = 0;
   let lastScrollHeight = 0;
@@ -42,6 +43,7 @@ export function createReadingMemory(deps) {
    */
   const conversationScroller = () => {
     if (scroller !== null && scroller.isConnected === true) return scroller;
+    const previous = scroller;
     scroller = null;
     const anchor = document.querySelector('.dsc-reading-anchor');
     if (anchor === null) {
@@ -66,6 +68,12 @@ export function createReadingMemory(deps) {
       if (best === null || node.clientHeight > best.clientHeight) best = node;
     }
     scroller = best;
+    if (best !== null && previous !== null && best !== previous) {
+      // The conversation was rebuilt (a main panel switched away and back): its new scroller starts
+      // at 0, which is not the reader's place. Put them back and ignore the reset's scroll event.
+      remountAt = Date.now();
+      window.requestAnimationFrame(() => hold());
+    }
     const state = best === null ? 'no-scroller' : 'scroller';
     if (state !== lastState) {
       lastState = state;
@@ -165,6 +173,12 @@ export function createReadingMemory(deps) {
   const onScroll = (event) => {
     const node = event.target;
     if (node !== conversationScroller() || ourWrite) return;
+    // A freshly rebuilt conversation fires a scroll event from its reset to 0. That is not the
+    // reader's position: restore the remembered place instead of recording the 0.
+    if (Date.now() - remountAt < 400) {
+      hold();
+      return;
+    }
     const saved = current === null ? undefined : memory.get(current);
     const grew = node.scrollHeight > lastScrollHeight + GROWTH_PX;
     lastScrollHeight = node.scrollHeight;

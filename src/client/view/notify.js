@@ -3,8 +3,7 @@
  * looking elsewhere. Click an entry (or use the shortcut) to jump to it; it disappears then.
  */
 import React from 'react';
-import { createPortal } from 'react-dom';
-import { setNoticeSelected, useCoverOpen, useNoticeMode, useNoticeSelected, useNotifications } from '../state.js';
+import { setNoticeSelected, useNoticeMode, useNoticeSelected, useNotifications } from '../state.js';
 import { attentionOrder } from '../../../lib/notify.js';
 
 const h = React.createElement;
@@ -62,24 +61,4 @@ export function NoticeItems({ t, onOpen }) {
       h('span', { className: 'dsc-notice-group' }, notice.groupName ?? ''),
     ),
   ));
-}
-
-/** Bottom-left stack of notices. Hidden while the member cover shows them in its status half. */
-export function NoticeStack({ t, onOpen }) {
-  const notices = useNotifications();
-  const cover = useCoverOpen();
-  if (cover === true) return null;
-  const tree = h(
-    'div',
-    {
-      className: 'dsc-notice-stack',
-      role: 'status',
-      'aria-live': 'polite',
-      'aria-label': t('noticeLabel'),
-      'data-dsh-notices': String(notices.length),
-    },
-    h(NoticeItems, { t, onOpen }),
-  );
-  if (typeof document === 'undefined' || document.body === null || document.body === undefined) return tree;
-  return createPortal(tree, document.body);
 }

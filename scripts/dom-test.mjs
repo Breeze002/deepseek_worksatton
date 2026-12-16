@@ -639,21 +639,31 @@ check('a member waiting on you shows the warning dot', badgeOf('beta')?.classLis
 check('with its label', rowOf('beta')?.textContent.includes('statusWaiting') === true, rowOf('beta')?.textContent);
 check('nothing is marked unread while you are just watching', badgeOf('alpha')?.querySelector('.dsc-unread') === null && badgeOf('beta')?.querySelector('.dsc-unread') === null);
 
-console.log('notices: thinking, waiting and finished conversations appear beside the reader');
-const noticeEntry = registered.find((entry) => entry.name === 'shell.overlay');
-check('the notice overlay is registered', noticeEntry !== undefined);
+console.log('notices: thinking, waiting and finished conversations appear in the cover status half');
+// The shell's browsing region, found by the readable part of its (hashed) class: the member cover
+// is the group surface, and the only place notices are shown.
+const noticeRegion = document.createElement('div');
+noticeRegion.className = 'Mbwy4a_regionArea';
+noticeRegion.getBoundingClientRect = () => ({ left: 12, top: 40, width: 240, height: 500, right: 252, bottom: 540 });
+document.body.appendChild(noticeRegion);
+await React.act(async () => {
+  publishSessions({ 'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 }, completed: true } });
+});
+const noticeEntry = registered.find((entry) => entry.name === 'sidebar.panellist');
+check('the member cover entry is registered', noticeEntry !== undefined);
 const noticeHost = document.createElement('div');
 document.body.appendChild(noticeHost);
 const noticeRoot = createRoot(noticeHost);
+const noticeProps = { size: 18, active: false, useSessions: (selector) => selector({ byId: sessionIndex }) };
 if (noticeEntry !== undefined) {
   await React.act(async () => {
-    noticeRoot.render(React.createElement(noticeEntry.component, slotProps));
+    noticeRoot.render(React.createElement(noticeEntry.component, noticeProps));
   });
   await tick(80);
 }
 check(
-  'the stack is mounted and empty before anything happens',
-  document.querySelector('.dsc-notice-stack') !== null && document.querySelector('.dsc-notice') === null,
+  'the cover is open and its notice half is empty before anything happens',
+  noticeHost.querySelector('.dsc-member-panel') !== null && noticeHost.querySelector('.dsc-mp-notices .dsc-notice') === null,
 );
 const noticeTexts = () => [...document.querySelectorAll('.dsc-notice')].map((node) => node.textContent.trim());
 await React.act(async () => {
@@ -722,7 +732,7 @@ check(
 // Two notices, then the arrow keys walk between them and a click opens the focused one.
 await React.act(async () => {
   publishSessions({
-    'session-aaa': { id: 'session-aaa', running: true },
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 }, running: true },
     'session-bbb': { id: 'session-bbb', running: true },
   });
 });
@@ -785,6 +795,10 @@ check(
 key(document.body, { key: 'i', code: 'KeyI', altKey: true });
 await tick(40);
 check('Alt+I again leaves message mode', document.querySelectorAll('.dsc-notice-index').length === 0);
+
+noticeRoot.unmount();
+noticeHost.remove();
+noticeRegion.remove();
 
 // Put the keyboard back on alpha: the notice click above selected beta, and this next check is
 // about looking at somebody else while beta finishes.
@@ -871,7 +885,7 @@ check(
   statusNotices.some((node) => node.textContent.includes('beta')),
   statusNotices.map((node) => node.textContent).join(' | '),
 );
-check('the floating stack steps aside while the cover is open', document.querySelector('.dsc-notice-stack') === null);
+check('the floating stack is gone: notices live in the cover only', document.querySelector('.dsc-notice-stack') === null);
 check('and a switch back to the shipped session list', cover !== null && cover.querySelector('.dsc-mp-switch') !== null);
 await React.act(async () => {
   cover?.querySelector('.dsc-mp-switch')?.click();
@@ -994,11 +1008,30 @@ document.body.appendChild(document.createElement('div'));
 await tick(90);
 check('the view stays at the start of the reply', scroller.scrollTop === composingAt, `scrollTop=${scroller.scrollTop} expected=${composingAt}`);
 check('and the plugin is holding it there', scroller.writes() > writesAfterSend + 1, `writes=${scroller.writes()}`);
+// A rebuilt conversation (a main panel switched away and back) starts at 0: that reset must not
+// become the remembered place, it has to be restored instead.
+document.dispatchEvent(new window.Event('wheel', { bubbles: true }));
+scroller.scrollTop = 500;
+scroller.dispatchEvent(new window.Event('scroll', { bubbles: true }));
+await tick(320);
+const rebuilt = makeScroller();
+rebuilt.getBoundingClientRect = () => ({ left: 300, top: 120, width: 800, height: 800, right: 1100, bottom: 920 });
+scroller.remove();
+rebuilt.scrollTop = 0;
+rebuilt.dispatchEvent(new window.Event('scroll', { bubbles: true }));
+await tick(120);
+check(
+  'a rebuilt conversation is put back at the remembered place instead of the reset zero',
+  rebuilt.scrollTop === 500,
+  `scrollTop=${rebuilt.scrollTop}`,
+);
+
 // Scrolling gestures and the shell's follow-on-growth are verified in a real browser by
 // `npm run verify:visual` (see "reading memory: real scrolling in a real browser"): jsdom fires no
 // wheel and never grows a scroller, so driving them here only raced the observer.
 
 scroller.remove();
+rebuilt.remove();
 readingAnchor.remove();
 
 // The Enter fallback trigger (the shell may clear the draft without firing `input`) cannot be driven

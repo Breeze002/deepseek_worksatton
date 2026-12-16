@@ -209,7 +209,6 @@ export { MARKER_SLOT } from './diagnostics.js';
 import { activeGroupHasSession, Controller, currentSessionIdOf, describeFollow, rememberMember, memberStatus, sessionStatusOf, noticeFor, orderedNotices, setNoticeMode, setNoticeSelected, pushNotice, dismissNoticeFor, nextNoticeOf, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
 import { createKeyboardLayer } from './keyboard.js';
 import { BtwOverlay } from './btw.js';
-import { NoticeStack } from './view/notify.js';
 import { createReadingMemory } from './reading.js';
 import { createGroupChat } from './chat.js';
 import { createFocusKeeper, pullFocusToComposer } from './focus-left.js';
@@ -272,14 +271,6 @@ export async function apply(ctx) {
 
   // Finished-conversation notices: bottom-left, over whatever panel is showing. The opener lives
   // inside the wiring try-block below, so the slot calls it through this stable forwarding cell.
-  let onNoticeOpen = () => {};
-  ctx.slots.inject('shell.overlay', () =>
-    ctx.slots.register(
-      { name: 'shell.overlay', id: `${PANEL_ID}-notices`, locale: NS },
-      () => h(PanelBoundary, null, h(NoticeStack, { t, onOpen: (notice) => onNoticeOpen(notice) })),
-    ),
-  );
-
   // Readiness marker: an inert keyed contribution nobody dispatches, so it renders nothing while
   // Client inspection can still report what this half reached — including optional wiring errors.
   const publish = createPublisher(ctx);
@@ -660,7 +651,6 @@ export async function apply(ctx) {
     const found = memberOfSession(latestBoardState, notice?.sessionId);
     if (found !== null && found !== undefined) openMember(found.member);
   }
-  onNoticeOpen = openFromNotice;
 
   const enterFocusImpl = (options) => {
     keysStoodDown = false;

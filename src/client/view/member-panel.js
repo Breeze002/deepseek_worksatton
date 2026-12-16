@@ -27,7 +27,6 @@ import {
   copySessionId,
   latestBoardState,
   memberOfSession,
-  dismissNoticeFor,
   setCoverOpen,
   bundlesOf as bundlesNow,
   useUiState,
@@ -287,7 +286,6 @@ function MemberPanel() {
         onOpen: (notice) => {
           const found = memberOfSession(state, notice?.sessionId);
           if (found !== null && found !== undefined) openMember(found.member);
-          if (typeof notice?.sessionId === 'string') dismissNoticeFor(notice.sessionId);
         },
       }),
     ),
