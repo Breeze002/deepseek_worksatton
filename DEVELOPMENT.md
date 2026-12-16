@@ -76,13 +76,16 @@
 | `scripts/audit-hooks.mjs` | 静态 | hook 顺序错误、组件引用 `apply` 作用域绑定 |
 | `scripts/smoke-client.mjs` | 冒烟 | bundle 是否可加载、`apply` 接线是否注册（main / sidebar.panellist / 诊断标记）、组件是否可渲染（TDZ）、`Alt+2` 是否打开目标会话 |
 | `scripts/dom-test.mjs` | 交互 | 真 DOM 上的按键行为：看板焦点遍历、提问卡片的分题光标/数字/左右切题、审批 Enter/Esc 与还焦点、面板滚动与"不消费无用按键" |
+| `scripts/dom-test.mjs` 的 `regression:` 段 | 功能回归 | 成员面板、两个成员捆绑成一行、`Alt+←/→` 在捆绑内循环、被捆绑成员不再拥有独立 `Alt+数字`、绑定空白对话（新建→加入→自动捆绑→`Alt+→` 循环到它） |
 | `scripts/visual-test.mjs` | 视觉（**单独跑**） | 真 Chrome 里渲染宿主形状的卡片，验证我们的光标高亮能否压过宿主样式；依赖本机 Chrome 与已安装的 DSH，故**不在 `verify` 链路里** |
 
 **便携规则**：`npm run verify` 只允许包含"裸 Node 22 可复现"的检查（`build` / `audit-hooks` / `smoke-client` / `dom-test`）；任何依赖本机安装路径、浏览器或屏幕的检查都放到单独脚本（如 `npm run verify:visual`），并在 CI 里跳过。`visual-test.mjs` 通过 `DSH_PACKAGES_DIR` / `CHROME_PATH` 环境变量或 PATH 上的 `dsh` 自动探测，缺依赖时给出明确报错。
 
 ```bash
-npm run verify   # build + audit + smoke + dom
+npm run regression   # = npm run verify：build + audit + store + smoke + dom（含功能回归段）
 ```
+
+**每次新增/修改功能，交付前必须跑一遍 `npm run regression`**，并确认输出里 `PASS: ... checks passed` 全绿；`verify` 里的 `dom-test.mjs` 末尾专门有一段 `regression:` 用例，守住曾经被改坏过的用户可见功能（成员面板、捆绑与绑定空白对话、提示列表与 `Alt+I` 选号、滚动记忆等）。新增功能时，请顺手在 `dom-test.mjs` 的 `regression:` 段追加一条对应断言。
 
 **写新测试时注意**：jsdom **没有布局引擎**——`offsetParent` / `clientHeight` / `scrollHeight` / `getBoundingClientRect` / `overflowY` 都需要在测试里用虚拟值补上（见 `scripts/dom-test.mjs` 里的 `makeScrollable` / `placeIn` / `scrollBoxes`）。派发按键要打在**当前聚焦元素**上（真实浏览器就是这样），否则卡片自身的处理器不会收到。
 

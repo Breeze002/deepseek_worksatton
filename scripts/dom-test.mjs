@@ -270,6 +270,7 @@ const registered = [];
 const publishedKeys = [];
 const opened = [];
 const commands = [];
+const uiStateValue = { groupOrder: [], lastMember: {}, bundles: [] };
 
 // The shell's session store: apply() subscribes to it and mirrors it into the plugin's own store,
 // then the member rows, the conversation strip and the row alias read that.
@@ -408,7 +409,7 @@ const context = {
       chatSession: async (_request, signal) => (signal?.aborted === true
         ? { ok: false, error: new Error('aborted') }
         : { ok: true, value: 'session-chat' }),
-      uiState: async () => ({ ok: true, value: { groupOrder: [], lastMember: {} } }),
+      uiState: async () => ({ ok: true, value: uiStateValue }),
       btw: async ({ question, history }) => {
         globalThis.__btwCalls = [...(globalThis.__btwCalls ?? []), { question, history: history ?? null }];
         return { ok: true, value: { answer: `A:${question}`, childId: 'probe-child' } };
@@ -417,12 +418,27 @@ const context = {
         globalThis.__btwMerges = [...(globalThis.__btwMerges ?? []), turns];
         return { ok: true, value: { accepted: true } };
       },
-      setUiState: async (patch) => ({
-        ok: true,
-        value: { groupOrder: patch?.groupOrder ?? [], lastMember: patch?.lastMember ?? {} },
-      }),
+      setUiState: async (patch) => {
+        // Mirror the Host: the patch is merged into the stored ui state and echoed back, which is
+        // what lets `adoptUiState` keep the bundle/session pairing the keyboard reads.
+        uiStateValue = { ...uiStateValue, ...(patch ?? {}) };
+        return { ok: true, value: uiStateValue };
+      },
+      bundleBlank: async () => ({ ok: true, value: { sessionId: 'session-probe-blank' } }),
       execute: async (command) => {
         commands.push(command);
+        if (command?.action === 'addMember') {
+          const group = BOARD.groups.find((entry) => entry.id === command.groupId);
+          if (group !== undefined) {
+            group.members.push({
+              id: `m-${command.member.sessionId}`,
+              sessionId: command.member.sessionId,
+              alias: command.member.alias,
+              title: 'blank',
+              cwd: '/tmp/blank',
+            });
+          }
+        }
         return { ok: true, value: BOARD };
       },
     },
@@ -2157,7 +2173,89 @@ if (btwInput !== null) {
   btwHost.remove();
 }
 
+console.log('regression: the member cover, bundles and blank bundling still work');
+// These are the promises earlier versions shipped and later changes broke once: pairing two
+// members into one row, cycling the bundle with Alt+arrows, bundling a blank conversation, and
+// not handing a bundled partner an own Alt+digit. One section, so a regression names the feature.
+const regRegion = document.createElement('div');
+regRegion.className = 'Mbwy4a_regionArea';
+regRegion.getBoundingClientRect = () => ({ left: 12, top: 40, width: 240, height: 500, right: 252, bottom: 540 });
+document.body.appendChild(regRegion);
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 } },
+    'session-bbb': { id: 'session-bbb' },
+  });
+});
+await React.act(async () => {
+  panelRoot.render(React.createElement(iconEntry.component, iconProps));
+});
+await tick(80);
+const regCover = () => panelRootHost.querySelector('.dsc-member-panel');
+const regRow = (prefix) => [...(regCover()?.querySelectorAll('.dsc-row') ?? [])]
+  .find((row) => (row.querySelector('.dsc-row-alias')?.textContent ?? '').trim().startsWith(prefix));
+check('the member cover opens with its status half', regCover() !== null && regCover().querySelector('.dsc-mp-notices') !== null);
+const alphaRow = regRow('alpha');
+check('the member row offers the bundle button', alphaRow !== null && alphaRow.querySelector('button[title="bundle"]') !== null);
+await React.act(async () => {
+  alphaRow?.querySelector('button[title="bundle"]')?.click();
+});
+await tick(40);
+await React.act(async () => {
+  regRow('beta')?.querySelector('button[title="bundle"]')?.click();
+});
+await tick(80);
+check(
+  'bundling two members shows one row "alpha + beta"',
+  regRow('alpha')?.querySelector('.dsc-row-alias')?.textContent.trim() === 'alpha + beta',
+  regRow('alpha')?.querySelector('.dsc-row-alias')?.textContent ?? 'no row',
+);
+opened.length = 0;
+key(document.body, { key: 'ArrowRight', code: 'ArrowRight', altKey: true });
+await tick(80);
+check('Alt+Right in a bundle opens the partner', opened.at(-1) === 'session-bbb', JSON.stringify(opened));
+await React.act(async () => {
+  publishSessions({ 'session-bbb': { id: 'session-bbb', retainedBy: { mainView: 1 } } });
+});
+await tick(60);
+const openedBeforePartnerDigit = opened.length;
+key(document.body, { key: '2', code: 'Digit2', altKey: true });
+await tick(60);
+check('a bundled partner has no Alt+2 of its own', opened.length === openedBeforePartnerDigit, JSON.stringify(opened.slice(-2)));
+opened.length = 0;
+key(document.body, { key: 'ArrowLeft', code: 'ArrowLeft', altKey: true });
+await tick(80);
+check('Alt+Left walks back to the other member', opened.at(-1) === 'session-aaa', JSON.stringify(opened));
+await React.act(async () => {
+  publishSessions({ 'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 } } });
+});
+await tick(60);
+const regBlankButton = regRow('alpha')?.querySelector('button[title="bundleBlank"]');
+check('the row offers bundling a blank conversation', regBlankButton !== null && regBlankButton !== undefined);
+await React.act(async () => {
+  regBlankButton?.click();
+});
+await tick(160);
+const regBlankAlias = regRow('alpha')?.querySelector('.dsc-row-alias')?.textContent.trim() ?? '';
+check('the bundled blank conversation is shown in the row', regBlankAlias.includes('alpha 空白'), regBlankAlias);
+check(
+  'the bundled blank is a group member',
+  (BOARD.groups.find((group) => group.id === 'g1')?.members ?? []).some((member) => member.sessionId === 'session-probe-blank'),
+);
+opened.length = 0;
+key(document.body, { key: 'ArrowRight', code: 'ArrowRight', altKey: true });
+await tick(80);
+await React.act(async () => {
+  publishSessions({ 'session-bbb': { id: 'session-bbb', retainedBy: { mainView: 1 } } });
+});
+await tick(60);
+key(document.body, { key: 'ArrowRight', code: 'ArrowRight', altKey: true });
+await tick(80);
+check('Alt+Right cycles through to the blank conversation', opened.at(-1) === 'session-probe-blank', JSON.stringify(opened));
+regRegion.remove();
+
 /* ------------------------------------------------------------------ result ------------------ */
+
 
 console.error = realConsole.error;
 console.warn = realConsole.warn;
