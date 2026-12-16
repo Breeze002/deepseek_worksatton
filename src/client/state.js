@@ -144,7 +144,7 @@ class Controller {
   /** The plugin's own view state (group order, remembered members), kept Host side. */
   /** A blank conversation in this Session's workspace, to bundle with it. */
   async bundleBlank(sessionId, cwd) {
-    const request = cwd === undefined ? { sessionId } : { sessionId, cwd };
+    const request = typeof cwd === 'string' && cwd.length > 0 ? { sessionId, cwd } : { sessionId };
     const result = await this.remote.bundleBlank(request, this.life.signal);
     if (!result.ok) throw result.error;
     return result.value;
@@ -540,6 +540,17 @@ export const pushNotice = (notice) => {
   if (next === noticeState) return;
   publishNotices(next);
 };
+// A notice the reader clicked away must not pop straight back while its conversation is still in
+// the same phase (the status stream re-emits running/waiting on every sync). A phase change lifts
+// the mute.
+const mutedNotices = new Map();
+export const muteNotice = (sessionId, phase) => {
+  if (typeof sessionId === 'string') mutedNotices.set(sessionId, phase ?? 'running');
+};
+export const unmuteNotice = (sessionId) => {
+  mutedNotices.delete(sessionId);
+};
+export const noticeMuted = (sessionId, phase) => mutedNotices.get(sessionId) === phase;
 export const dismissNoticeFor = (sessionId) => {
   const next = dismissNotice(noticeState, sessionId);
   if (next.length === noticeState.length) return;

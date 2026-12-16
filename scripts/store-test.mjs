@@ -215,6 +215,14 @@ try {
 }
 check('a negative index is refused by the schema', badIndex);
 
+// There is no member cap: a group keeps accepting members.
+const bigGroup = () => store.snapshot().groups[0];
+while (bigGroup().members.length < 40) {
+  const index = bigGroup().members.length;
+  await store.execute({ commandId: newId(), action: 'addMember', groupId: bigGroup().id, member: made(index + 100) });
+}
+check('a group has no member cap', bigGroup().members.length === 40, String(bigGroup().members.length));
+
 await store.close();
 
 if (failures.length > 0) {

@@ -46,6 +46,7 @@ const zh = {
   rename: '重命名',
   bundle: '捆绑两个人',
   bundleBlank: '捆绑一个空白对话',
+  bundleBlankFailed: '新建空白对话失败，请重试',
   copySessionId: '复制会话 ID',
   copied: '已复制',
   noticeLabel: '已完成的消息',
@@ -134,6 +135,7 @@ const en = {
   rename: 'Rename',
   bundle: 'Bundle two members',
   bundleBlank: 'Bundle a blank conversation',
+  bundleBlankFailed: 'Could not create the blank conversation; try again',
   copySessionId: 'Copy Session ID',
   copied: 'Copied',
   noticeLabel: 'Finished conversations',
@@ -206,7 +208,7 @@ import { PanelBoundary, createPublisher, setReportDiagnostic } from './diagnosti
 // Re-exported so a test binds to the marker slot instead of hard-coding a second copy of the name;
 // the previous copy (`contextMenu.content`) is exactly what made this invisible.
 export { MARKER_SLOT } from './diagnostics.js';
-import { activeGroupHasSession, Controller, currentSessionIdOf, describeFollow, rememberMember, memberStatus, sessionStatusOf, noticeFor, orderedNotices, setNoticeMode, setNoticeSelected, pushNotice, dismissNoticeFor, nextNoticeOf, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
+import { activeGroupHasSession, Controller, currentSessionIdOf, describeFollow, rememberMember, memberStatus, sessionStatusOf, noticeFor, orderedNotices, setNoticeMode, setNoticeSelected, noticeMuted, unmuteNotice, pushNotice, dismissNoticeFor, nextNoticeOf, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
 import { createKeyboardLayer } from './keyboard.js';
 import { BtwOverlay } from './btw.js';
 import { createReadingMemory } from './reading.js';
@@ -342,14 +344,17 @@ export async function apply(ctx) {
         const existing = noticeFor(member.sessionId);
         if (kind === 'running') {
           // A new run is the reader replying: the finished notice gives way to a thinking one. The
-          // conversation on screen counts too — its notice shows while it is thinking.
+          // conversation on screen counts too — its notice shows while it is thinking. A clicked-away
+          // notice stays away until the phase changes.
           if (existing !== null && existing.phase !== 'running') dismissNoticeFor(member.sessionId);
-          pushNotice({ ...base, phase: 'running' });
+          if (noticeMuted(member.sessionId, 'running') !== true) pushNotice({ ...base, phase: 'running' });
         } else if (kind === 'waiting') {
-          pushNotice({ ...base, phase: 'waiting' });
+          if (noticeMuted(member.sessionId, 'waiting') !== true) pushNotice({ ...base, phase: 'waiting' });
         } else if (kind === 'done') {
+          unmuteNotice(member.sessionId);
           if (previous !== undefined && previous !== 'done') pushNotice({ ...base, phase: 'done' });
         } else if (previous !== undefined) {
+          unmuteNotice(member.sessionId);
           // Back to idle: a finished notice waits for the reply; anything else is cleared.
           if (existing?.phase !== 'done') dismissNoticeFor(member.sessionId);
         }

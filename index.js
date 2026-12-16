@@ -592,15 +592,28 @@ export default class SessionCardsService extends TypertRemoteService {
    * Only the identity is created: the Client adds it to the board and pairs it, so nothing opens here
    * (a Host-created blank Session opened by id lands on the shell's draft page).
    */
-  async bundleBlank(request) {
+  async bundleBlank(request, signal) {
     this._owner();
     const sessionId = String(request?.sessionId ?? '');
     if (sessionId.length === 0) return { error: 'no-session' };
     try {
+      const controller = this.ctx.get('sessionController');
       const workspaceId = this._workspaceOf(sessionId);
       const cwd = typeof request?.cwd === 'string' && request.cwd.length > 0 ? request.cwd : null;
       const request2 = workspaceId !== null ? { workspaceId } : cwd !== null ? { cwd } : {};
-      const created = await this.ctx.get('sessionController').create(request2);
+      const created = await controller.create(request2);
+      // The Client pairs the new blank with `addMember` straight after this answer, and a member
+      // resolves through `sessionController.list`. A row that has not appeared yet would be
+      // refused as "session not found" — wait for it to be listed before answering.
+      if (typeof controller.list === 'function') {
+        const pause = () => new Promise((done) => setTimeout(done, 100));
+        for (let attempt = 0; attempt < 30; attempt += 1) {
+          if (signal?.aborted === true) break;
+          const rows = ((await Promise.resolve(controller.list({}, signal)).catch(() => null))?.items) ?? [];
+          if (rows.some((row) => (row.sessionId ?? row.id) === created.sessionId)) break;
+          await pause();
+        }
+      }
       bootLog(`bundle blank: new ${created.sessionId} for workspace ${workspaceId ?? 'none'} cwd ${cwd ?? 'none'}`);
       return { sessionId: created.sessionId };
     } catch (failure) {

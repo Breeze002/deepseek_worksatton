@@ -195,6 +195,7 @@ export const CSS = [
   '.dsc-side-groups{display:flex;flex-wrap:wrap;gap:4px;padding:0 8px 6px}',
   '.dsc-side-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px;padding:0 6px}',
   '.dsc-side .dsc-row:hover,.dsc-side .dsc-row.is-active{background:var(--dsw-specific-sidebar-glass-hover,var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.14)))}',
+  '.dsc-mp-error{padding:6px 10px;font-size:11px;line-height:1.4;color:var(--dsw-alias-label-danger,#c62828);border-top:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.22));flex:none;overflow:hidden;text-overflow:ellipsis}',
   '.dsc-mp-version{font-size:10.5px;color:var(--dsw-alias-label-caption,GrayText);opacity:.7;margin:auto 6px 0 auto}',
   '.dsc-side-hint{margin:auto 0 0;padding:8px 10px 0;font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-caption,GrayText)}',
 ].join('\n');

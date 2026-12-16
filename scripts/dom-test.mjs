@@ -699,7 +699,23 @@ await React.act(async () => {
 });
 check('clicking the finished notice opens the conversation', opened.at(-1) === 'session-bbb' && opened.length === openedBeforeDoneClick + 1, JSON.stringify(opened.slice(-2)));
 await tick(80);
-check('the finished notice stays after the click', [...document.querySelectorAll('.dsc-notice.is-done')].some((node) => node.textContent.includes('beta')));
+check('and the click clears the finished notice', [...document.querySelectorAll('.dsc-notice.is-done')].some((node) => node.textContent.includes('beta')) === false);
+// Finish again without clicking the notice, then switch into that conversation.
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 }, running: true },
+    'session-bbb': { id: 'session-bbb', running: true },
+  });
+});
+await tick(60);
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 }, running: true },
+    'session-bbb': { id: 'session-bbb', completed: true },
+  });
+});
+await tick(80);
+check('a finished notice appears again', [...document.querySelectorAll('.dsc-notice.is-done')].some((node) => node.textContent.includes('beta')));
 await React.act(async () => {
   publishSessions({ 'session-bbb': { id: 'session-bbb', retainedBy: { mainView: 1 }, completed: true } });
 });
@@ -752,7 +768,20 @@ await React.act(async () => {
   document.activeElement?.click();
 });
 check('opening the focused notice opens that Session', opened.length === openedBeforeArrow + 1 && opened.at(-1) === arrowTarget, JSON.stringify(opened.slice(-2)));
-check('and the notice stays', document.querySelectorAll('.dsc-notice').length === 2);
+check('and the clicked notice is cleared, its sibling staying', document.querySelectorAll('.dsc-notice').length === 1);
+// The status stream re-emits running on every sync: the clicked-away notice must not pop back.
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 }, running: true },
+    'session-bbb': { id: 'session-bbb', running: true },
+  });
+});
+await tick(80);
+check(
+  'the clicked notice does not pop straight back while the run continues',
+  document.querySelectorAll('.dsc-notice').length === 1,
+  String(document.querySelectorAll('.dsc-notice').length),
+);
 document.activeElement?.blur?.();
 key(document.body, { key: 'i', code: 'KeyI', altKey: true });
 await tick(40);
@@ -761,7 +790,7 @@ check(
   document.activeElement !== null && document.activeElement.classList.contains('dsc-notice'),
   document.activeElement?.className ?? 'none',
 );
-check('message mode numbers the notices', document.querySelectorAll('.dsc-notice-index').length === 2);
+check('message mode numbers the notices', document.querySelectorAll('.dsc-notice-index').length === 1);
 const pickTarget = document.querySelector('.dsc-notice')?.getAttribute('data-notice-session') ?? '';
 check(
   'and the first notice carries the highlight box',
@@ -776,8 +805,8 @@ check(
   opened.length === openedBeforePick + 1 && opened.at(-1) === pickTarget,
   JSON.stringify(opened.slice(-2)),
 );
-check('picking keeps message mode on', document.querySelectorAll('.dsc-notice-index').length === 2);
-check('picking keeps the notice too', document.querySelectorAll('.dsc-notice').length === 2);
+check('picking keeps message mode on', document.querySelectorAll('.dsc-notice-index').length === 1);
+check('picking keeps the notice too', document.querySelectorAll('.dsc-notice').length === 1);
 check(
   'the picked notice keeps the highlight box after the jump',
   document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === pickTarget,

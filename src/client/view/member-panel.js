@@ -25,6 +25,8 @@ import {
   rememberMember,
   getController,
   copySessionId,
+  dismissNoticeFor,
+  muteNotice,
   latestBoardState,
   memberOfSession,
   setCoverOpen,
@@ -244,9 +246,10 @@ function MemberPanel() {
             const controller = getController();
             if (controller === null || controller === undefined) return;
             const cwd = sessions?.[member.sessionId]?.cwd;
-            void controller.bundleBlank(member.sessionId, typeof cwd === 'string' ? cwd : undefined).then((answer) => {
+            void controller.bundleBlank(member.sessionId, typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined).then((answer) => {
               if (typeof answer?.sessionId !== 'string') {
                 console.warn('sessionCards: bundle blank failed', answer?.error);
+                controller.reportError(new Error(answer?.error ?? t('bundleBlankFailed')));
                 return undefined;
               }
               return controller.execute({
@@ -261,9 +264,15 @@ function MemberPanel() {
                 const added = (fresh?.members ?? []).find((entry) => entry.sessionId === answer.sessionId);
                 if (added !== undefined) {
                   setBundles(withBundle(bundlesNow(), group.id, member.id, added.id));
+                } else {
+                  controller.reportError(new Error(t('bundleBlankFailed')));
                 }
+              }).catch((failure) => {
+                controller.reportError(failure);
               });
-            }).catch(() => {});
+            }).catch((failure) => {
+              controller.reportError(failure);
+            });
           },
           canUp: index > 0,
           canDown: index < displayRows(group, bundles).length - 1,
@@ -286,9 +295,18 @@ function MemberPanel() {
         onOpen: (notice) => {
           const found = memberOfSession(state, notice?.sessionId);
           if (found !== null && found !== undefined) openMember(found.member);
+          // A click on the notice is the reader acting on it: it ends. Alt+I / Alt+digit keeps it
+          // (that jump is just navigation), and switching in by any other route keeps it too.
+          if (typeof notice?.sessionId === 'string') {
+            dismissNoticeFor(notice.sessionId);
+            muteNotice(notice.sessionId, notice.phase ?? 'running');
+          }
         },
       }),
     ),
+    state.error
+      ? h('div', { className: 'dsc-mp-error', role: 'alert' }, state.error)
+      : null,
     h(
       'div',
       { className: 'dsc-mp-foot' },
