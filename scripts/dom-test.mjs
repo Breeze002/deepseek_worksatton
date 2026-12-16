@@ -745,6 +745,28 @@ check(
   JSON.stringify(noticeTexts()),
 );
 
+// The shell sets completionUnread only for conversations you are not looking at; a run that ends
+// in the conversation on screen must still be listed as done.
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 }, running: true },
+    'session-bbb': { id: 'session-bbb', retainedBy: { mainView: 1 }, running: true },
+  });
+});
+await tick(80);
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 } },
+    'session-bbb': { id: 'session-bbb', retainedBy: { mainView: 1 }, running: true },
+  });
+});
+await tick(80);
+check(
+  'a run finishing in the conversation on screen shows the done notice',
+  [...document.querySelectorAll('.dsc-notice.is-done')].some((node) => node.textContent.includes('alpha')),
+  JSON.stringify(noticeTexts()),
+);
+
 // Two notices, then the arrow keys walk between them and a click opens the focused one.
 await React.act(async () => {
   publishSessions({

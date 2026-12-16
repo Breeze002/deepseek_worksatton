@@ -331,8 +331,12 @@ export async function apply(ctx) {
               completed: status.completionUnread === true,
             },
           };
-        const kind = memberStatus(member, view).kind;
+        const rawKind = memberStatus(member, view).kind;
         const previous = lastStatusKind.get(member.id);
+        // The shell sets completionUnread only for sessions you are NOT looking at (`isMain`
+        // suppresses it). A run that ends in the conversation on screen is still finished: treat the
+        // past-running, now-idle transition as done so it shows the same status in the notice half.
+        const kind = rawKind === 'idle' && previous === 'running' && raw !== undefined ? 'done' : rawKind;
         lastStatusKind.set(member.id, kind);
         const base = {
           sessionId: member.sessionId,
