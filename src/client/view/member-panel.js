@@ -43,6 +43,7 @@ import {
   useSessionIndex,
   useUnread,
   useNoticeMode,
+  useJobCounts,
 } from '../state.js';
 
 const h = React.createElement;
@@ -59,6 +60,7 @@ function MemberPanel() {
   const state = useControllerState(active);
   const sessions = useSessionIndex();
   const unread = useUnread();
+  useJobCounts(); // background jobs change the status text on the rows
   const noticeMode = useNoticeMode();
   const focus = focusState;
   const [dismissed, setDismissed] = React.useState(false);

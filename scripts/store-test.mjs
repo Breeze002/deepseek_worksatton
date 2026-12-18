@@ -121,12 +121,19 @@ check('an empty list jumps nowhere', nextNotice([]) === null);
 const mixed = [
   { sessionId: 'r1', phase: 'running' },
   { sessionId: 'w1', phase: 'waiting' },
-  { sessionId: 'd1', phase: 'done' },
+  { sessionId: 'd1', phase: 'done', read: true },
   { sessionId: 'w2', phase: 'waiting' },
 ];
 check('the notice waiting for an answer comes first', attentionOrder(mixed)[0].sessionId === 'w1' && attentionOrder(mixed)[1].sessionId === 'w2', JSON.stringify(attentionOrder(mixed).map((n) => n.sessionId)));
 check('finished before still thinking', attentionOrder(mixed)[2].sessionId === 'd1' && attentionOrder(mixed)[3].sessionId === 'r1');
 check('a jump takes a waiting notice before a thinking one', nextNotice(mixed)?.sessionId === 'w1');
+const withUnread = [{ sessionId: 'u1', phase: 'done' }, ...mixed];
+check(
+  'an unread finished notice is moved above everything, waiting included',
+  attentionOrder(withUnread)[0].sessionId === 'u1' && attentionOrder(withUnread)[1].sessionId === 'w1',
+  JSON.stringify(attentionOrder(withUnread).map((n) => n.sessionId)),
+);
+check('a jump takes the unread finished notice first', nextNotice(withUnread)?.sessionId === 'u1');
 
 check('the model for the new Session is kept separately', modeled.takeModel()?.provider === 'p' && modeled.takeModel() === null);
 

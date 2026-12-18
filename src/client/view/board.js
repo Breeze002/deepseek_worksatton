@@ -6,7 +6,7 @@ import { Btn, Icon, MemberRow, revealInScroller } from './parts.js';
 import { AddMemberForm, CreateGroupForm, Modal, NewSessionForm } from './dialogs.js';
 import { pullFocusToComposer } from '../focus-left.js';
 import { renameMember } from '../state.js';
-import { getCurrentShellSessionId, getGroupChat, groupMembersOf, markMemberSeen, memberStatus, newCommandId, noteMemberStatus, setFocus, useController, useControllerState, useFocus, useSessionIndex, useUnread, enterFocus, exitFocus } from '../state.js';
+import { getCurrentShellSessionId, getGroupChat, groupMembersOf, markMemberSeen, memberStatus, newCommandId, noteMemberStatus, setFocus, useController, useControllerState, useFocus, useJobCounts, useRunSources, useSessionIndex, useUnread, enterFocus, exitFocus } from '../state.js';
 
 const h = React.createElement;
 
@@ -52,12 +52,18 @@ function Board({ ctx, slotProps }) {
   // Member run status: the shell's own session fields, read through its selector hook.
   const sessions = useSessionIndex();
   const unread = useUnread();
+  const runSources = useRunSources();
+  useJobCounts(); // background jobs change the status text on the rows
   React.useEffect(() => {
     if (group === null) return;
     for (const member of group.members) {
+      // Runs started by scheduled deliveries are not news for the reader: no "new" mark, and wait
+      // until the source read settles before saying anything.
+      const source = runSources[member.sessionId];
+      if (source === 'schedule' || source === 'pending') continue;
       noteMemberStatus(member.id, memberStatus(member, sessions).kind, member.id === focus.memberId);
     }
-  }, [group, sessions, focus.memberId]);
+  }, [group, sessions, focus.memberId, runSources]);
 
   React.useEffect(() => {
     if (dialog !== 'create' && dialog !== 'add') return;

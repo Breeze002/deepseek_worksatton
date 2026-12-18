@@ -1,7 +1,7 @@
 /** Controller, its hooks, the focus store and the navigation actions. */
 import React from 'react';
 import { displayRows } from '../../lib/bundle.js';
-import { attentionOrder, dismissNotice, nextNotice, noteFinished } from '../../lib/notify.js';
+import { attentionOrder, dismissNotice, noteFinished } from '../../lib/notify.js';
 
 const h = React.createElement;
 
@@ -413,16 +413,61 @@ export function memberOfSession(boardState, sessionId) {
  * What a member is doing, from the same shell fields its own session list uses: a pending
  * interaction (approval / plan review / question), running, just finished, or idle.
  */
+// Live background jobs per member Session, from the shell's `jobs` service. The stream is per
+// Session, so the plugin only watches the ones that are running or already carry a live job; the
+// count is published here so the rows and the notice cards can tell "background job running" from
+// "the agent itself is thinking".
+let jobCounts = {};
+const jobCountListeners = new Set();
+export const setJobCounts = (counts) => {
+  const next = {};
+  for (const [sessionId, count] of Object.entries(counts ?? {})) {
+    if (typeof count === 'number' && count > 0) next[sessionId] = count;
+  }
+  if (JSON.stringify(next) === JSON.stringify(jobCounts)) return false;
+  jobCounts = next;
+  for (const listener of jobCountListeners) listener();
+  return true;
+};
+export const jobCountOf = (sessionId) => jobCounts[sessionId] ?? 0;
+export const useJobCounts = () => React.useSyncExternalStore(
+  (listener) => {
+    jobCountListeners.add(listener);
+    return () => jobCountListeners.delete(listener);
+  },
+  () => jobCounts,
+);
+
+/** How many of this member's subagents are running right now (children come from its summary). */
+export const activeSubagentCount = (member, sessions) => {
+  const session = sessions?.[member?.sessionId];
+  const catalog = session?.projectionValues?.subagentCatalog;
+  if (!Array.isArray(catalog)) return 0;
+  let count = 0;
+  for (const child of catalog) {
+    if (typeof child?.id !== 'string' || child?.mode === 'external') continue;
+    const status = sessionStatusOf(child.id);
+    const running = (status?.running ?? sessions?.[child.id]?.running) === true;
+    if (running) count += 1;
+  }
+  return count;
+};
+
 export function memberStatus(member, sessions) {
   const session = sessions?.[member.sessionId];
   if (session === null || session === undefined) return { kind: 'idle', key: 'idle' };
+  const subagents = activeSubagentCount(member, sessions);
+  const jobs = jobCountOf(member.sessionId);
   if (session.pendingInteraction !== null && session.pendingInteraction !== undefined) {
-    return { kind: 'waiting', key: 'statusWaiting' };
+    return { kind: 'waiting', key: 'statusWaiting', subagents, jobs };
   }
-  if (session.running === true || (session.runningSubagentCount ?? 0) > 0) {
-    return { kind: 'running', key: 'statusRunning' };
+  const mainRunning = session.running === true || (session.runningSubagentCount ?? 0) > 0;
+  if (mainRunning) return { kind: 'running', key: 'statusRunning', subagents, jobs };
+  // The main turn has answered while subagents or background jobs keep working: that is "done"
+  // (there is an answer to read), with the leftovers shown as chips — not "thinking".
+  if (session.completed === true || subagents > 0 || jobs > 0) {
+    return { kind: 'done', key: 'statusDone', subagents, jobs };
   }
-  if (session.completed === true) return { kind: 'done', key: 'statusDone' };
   return { kind: 'idle', key: 'idle' };
 }
 
@@ -493,6 +538,8 @@ const loadNotices = () => {
   }
 };
 let noticeState = loadNotices();
+// Which notice is currently selected; declared here so the display order can pin it.
+let noticeSelected = null;
 const noticeListeners = new Set();
 const noticeStore = {
   subscribe: (listener) => {
@@ -501,8 +548,28 @@ const noticeStore = {
   },
   getSnapshot: () => noticeState,
 };
+// The displayed order: unread finished first, waiting, read finished, thinking. While a notice is
+// selected it is pinned at its current place, so a status change elsewhere (or a new unread one)
+// cannot push the selection down under the reader; switching the selection releases the pin.
+let orderedSnapshot = attentionOrder(noticeState);
+const refreshOrder = () => {
+  const fresh = attentionOrder(noticeState);
+  const selectedId = noticeSelected;
+  if (selectedId !== null && Array.isArray(orderedSnapshot)) {
+    const previousIndex = orderedSnapshot.findIndex((entry) => entry.sessionId === selectedId);
+    const selectedNotice = fresh.find((entry) => entry.sessionId === selectedId);
+    if (previousIndex >= 0 && selectedNotice !== undefined) {
+      const rest = fresh.filter((entry) => entry.sessionId !== selectedId);
+      rest.splice(Math.min(previousIndex, rest.length), 0, selectedNotice);
+      orderedSnapshot = rest;
+      return;
+    }
+  }
+  orderedSnapshot = fresh;
+};
 const publishNotices = (next) => {
   noticeState = next;
+  refreshOrder();
   try {
     if (typeof window !== 'undefined' && window.sessionStorage !== undefined) {
       window.sessionStorage.setItem(NOTICE_STORE, JSON.stringify(next));
@@ -535,7 +602,9 @@ export const pushNotice = (notice) => {
   // The same state reported every tick must not re-render the stack or move the entry.
   const existing = noticeState.find((entry) => entry.sessionId === notice?.sessionId);
   if (existing !== undefined && existing.phase === notice.phase && existing.alias === notice.alias
-    && existing.groupName === notice.groupName) return;
+    && existing.groupName === notice.groupName
+    && (existing.subagents ?? 0) === (notice.subagents ?? 0)
+    && (existing.jobs ?? 0) === (notice.jobs ?? 0)) return;
   const next = noteFinished(noticeState, notice);
   if (next === noticeState) return;
   publishNotices(next);
@@ -556,10 +625,45 @@ export const dismissNoticeFor = (sessionId) => {
   if (next.length === noticeState.length) return;
   publishNotices(next);
 };
-export const nextNoticeOf = () => nextNotice(noticeState);
+// A finished notice is unread until its conversation is on screen; reading it only changes the
+// mark — the entry stays put until the reader replies or clicks it away.
+// Which source started the current run of a Session: the shell marks scheduled deliveries with
+// `source.kind === 'schedule'` on the user message. Kept in a subscribable map so the board's
+// "new" marker can step aside for automation runs (the notices already read the same map).
+let runSources = {};
+const runSourceListeners = new Set();
+export const setRunSource = (sessionId, source) => {
+  if (typeof sessionId !== 'string') return;
+  const next = source === undefined || source === null ? null : String(source);
+  if ((runSources[sessionId] ?? null) === next) return;
+  const copy = { ...runSources };
+  if (next === null) delete copy[sessionId];
+  else copy[sessionId] = next;
+  runSources = copy;
+  for (const listener of runSourceListeners) listener();
+};
+export const runSourceOf = (sessionId) => runSources[sessionId];
+export const useRunSources = () => React.useSyncExternalStore(
+  (listener) => {
+    runSourceListeners.add(listener);
+    return () => runSourceListeners.delete(listener);
+  },
+  () => runSources,
+);
+export const markNoticeRead = (sessionId) => {
+  if (typeof sessionId !== 'string') return;
+  const index = noticeState.findIndex((entry) => entry.sessionId === sessionId
+    && entry.phase === 'done' && entry.read !== true);
+  if (index < 0) return;
+  const next = noticeState.slice();
+  next[index] = { ...next[index], read: true };
+  publishNotices(next);
+};
+export const nextNoticeOf = () => orderedSnapshot[0] ?? null;
 export const noticeFor = (sessionId) => noticeState.find((notice) => notice.sessionId === sessionId) ?? null;
-/** Notices in the order they are shown and numbered: waiting, finished, then still thinking. */
-export const orderedNotices = () => attentionOrder(noticeState);
+/** Notices in the order they are shown and numbered (with the selected one pinned in place). */
+export const orderedNotices = () => orderedSnapshot;
+export const useOrderedNotices = () => React.useSyncExternalStore(noticeStore.subscribe, () => orderedSnapshot);
 
 // "Notice mode": Alt+I turns the member digits into notice digits for one pick.
 let noticeMode = false;
@@ -573,12 +677,14 @@ export const setNoticeMode = (on) => {
 };
 // Which notice was picked or walked to: it keeps a highlight box so the reader can see where the
 // next Alt+digit will go even after the conversation opened.
-let noticeSelected = null;
 const noticeSelectedListeners = new Set();
 export const setNoticeSelected = (sessionId) => {
   const next = sessionId === undefined || sessionId === null ? null : String(sessionId);
   if (noticeSelected === next) return;
   noticeSelected = next;
+  // A selection switch releases the previous pin (the old item may move now); the new selection is
+  // pinned from its current place.
+  refreshOrder();
   for (const listener of noticeSelectedListeners) listener();
 };
 export const useNoticeSelected = () => React.useSyncExternalStore(

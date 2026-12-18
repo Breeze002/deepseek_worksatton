@@ -91,7 +91,19 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
           'span',
           { className: 'dsc-row-top' },
           h('span', { className: 'dsc-row-alias' }, displayAlias ?? member.alias),
-          status === undefined ? null : h('span', { className: 'dsc-row-status' }, t(status.key)),
+          // "thinking" and "finished" are carried by the coloured badge; only the other states keep
+          // a word (idle / waiting for you).
+          status !== undefined && status.key !== 'statusRunning' && status.key !== 'statusDone'
+            ? h('span', { className: 'dsc-row-status' }, t(status.key))
+            : null,
+          status?.subagents > 0
+            ? h('span', { className: 'dsc-row-status dsc-row-extra', title: t('statusSubagent') },
+                `${t('statusSubagent')} ${status.subagents}`)
+            : null,
+          status?.jobs > 0
+            ? h('span', { className: 'dsc-row-status dsc-row-extra', title: t('statusJobs') },
+                `${t('statusJobs')} ${status.jobs}`)
+            : null,
           hint ? h('span', { className: 'dsc-row-key' }, hint) : null,
         ),
         h('span', { className: 'dsc-row-sub' }, member.title || t('unnamed')),

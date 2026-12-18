@@ -29,7 +29,8 @@ export function createReadingMemory(deps) {
   let current = null;
   let pinned = null; // session whose place is held: after sending, and wherever the user scrolls to
   let ourWrite = false; // a scroll event we caused ourselves must not be read as the user's
-  let remountAt = 0; // when the conversation's scroller was replaced and started from 0
+  let remountUntil = 0; // while a rebuilt/returned conversation is being put back in place
+  let lostScroller = false; // the chat view went away (Memory/Trajectory) and is expected back
   let userDriving = false; // a scroll gesture is in flight, so the reader owns the place
   let userDrivingTimer = 0;
   let lastScrollHeight = 0;
@@ -41,9 +42,35 @@ export function createReadingMemory(deps) {
    * scrollable region below it that spans the main column. Without the anchor nothing is touched —
    * guessing from geometry alone once grabbed an unrelated pane and fought the user's scrolling.
    */
+  /**
+   * Whether this scroll box is showing the conversation itself. The shell reuses one scroll box for
+   * every conversation view (Chat, Memory, Trajectory …) and swaps its content; only the chat view
+   * carries the chat flow slot. Without this check, scrolling on the Memory view was recorded as the
+   * reader's place in the chat and switching back jumped there.
+   */
+  const carriesChat = (node) => typeof node?.querySelector === 'function'
+    && node.querySelector('[data-slot="conversation.chat.flow"]') !== null;
+
+  const beginRemountRestore = (node) => {
+    remountUntil = Date.now() + 2500;
+    const saved = current === null ? undefined : memory.get(current);
+    if (saved === undefined) return;
+    const deadline = Date.now() + 2500;
+    const restore = () => {
+      // A gesture hands the place back to the reader; the loop stops fighting them.
+      if (node.isConnected !== true || Date.now() > deadline || userDriving === true) return;
+      const ready = node.scrollHeight > node.clientHeight + 8;
+      if (ready && Math.abs(node.scrollTop - saved) > 1) write(node, saved);
+      if (ready && Math.abs(node.scrollTop - saved) <= 1) return;
+      window.requestAnimationFrame(restore);
+    };
+    window.requestAnimationFrame(restore);
+  };
+
   const conversationScroller = () => {
-    if (scroller !== null && scroller.isConnected === true) return scroller;
+    if (scroller !== null && scroller.isConnected === true && carriesChat(scroller)) return scroller;
     const previous = scroller;
+    if (previous !== null) lostScroller = true;
     scroller = null;
     const anchor = document.querySelector('.dsc-reading-anchor');
     if (anchor === null) {
@@ -58,6 +85,7 @@ export function createReadingMemory(deps) {
     let best = null;
     for (const node of document.querySelectorAll('div')) {
       if (typeof node.closest === 'function' && node.closest('.dsc-member-panel') !== null) continue;
+      if (carriesChat(node) !== true) continue;
       if (node.scrollHeight <= node.clientHeight + BOTTOM_SLACK) continue;
       if (node.clientHeight < MIN_VIEWPORT) continue;
       const style = getComputedStyle(node);
@@ -68,11 +96,15 @@ export function createReadingMemory(deps) {
       if (best === null || node.clientHeight > best.clientHeight) best = node;
     }
     scroller = best;
-    if (best !== null && previous !== null && best !== previous) {
-      // The conversation was rebuilt (a main panel switched away and back): its new scroller starts
-      // at 0, which is not the reader's place. Put them back and ignore the reset's scroll event.
-      remountAt = Date.now();
-      window.requestAnimationFrame(() => hold());
+    if (best !== null) {
+      const returned = (previous !== null && best !== previous) || (previous === null && lostScroller === true);
+      lostScroller = false;
+      if (returned) {
+        // Returned from another conversation view (or a rebuilt chat): the scroll box may start at
+        // 0 or be reset while the content renders. Put the reader back and ignore the reset's
+        // scroll event for a while, as the shell may reset late on a long conversation.
+        beginRemountRestore(best);
+      }
     }
     const state = best === null ? 'no-scroller' : 'scroller';
     if (state !== lastState) {
@@ -173,9 +205,10 @@ export function createReadingMemory(deps) {
   const onScroll = (event) => {
     const node = event.target;
     if (node !== conversationScroller() || ourWrite) return;
-    // A freshly rebuilt conversation fires a scroll event from its reset to 0. That is not the
-    // reader's position: restore the remembered place instead of recording the 0.
-    if (Date.now() - remountAt < 400) {
+    // A freshly rebuilt / returned conversation fires a scroll event from its reset to 0 (possibly
+    // late on a long history). That is not the reader's position: restore the remembered place
+    // instead of recording the 0, unless the reader is already driving the view themselves.
+    if (Date.now() < remountUntil && userDriving !== true) {
       hold();
       return;
     }

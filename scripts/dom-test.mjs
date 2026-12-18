@@ -285,23 +285,45 @@ const chatStreams = new Map();
 // A Session that already holds history before the plugin ever watches it: the window a fresh
 // subscription sees is not empty, which is how a lazily armed handler can replay the past.
 const preloadedStreams = new Map();
+const chatScopes = new Map();
 const sessionsService = {
   list: null,
   retain: (sessionId) => {
-    const listeners = new Set();
-    let window = { entries: [...(preloadedStreams.get(sessionId) ?? [])], hasMore: false, revision: 0, change: { kind: 'append', entries: [] } };
-    chatStreams.set(sessionId, {
-      emit: (event) => {
-        const entry = { type: 'event', event };
-        window = {
-          ...window,
-          entries: [...window.entries, entry],
-          revision: window.revision + 1,
-          change: { kind: 'append', entries: [entry] },
-        };
-        for (const listener of listeners) listener();
-      },
-    });
+    // One shared scope per Session, like the real service: several references (the chat mirror, the
+    // notice source read) see the same event window and the same listeners.
+    let scope = chatScopes.get(sessionId);
+    if (scope === undefined) {
+      const listeners = new Set();
+      // A session that is running has a user message that started the run; give the fake one with a
+      // recent time so the run's source reads as an ordinary user turn unless a test preloads a
+      // scheduled trigger of its own.
+      const initial = preloadedStreams.get(sessionId) ?? [{
+        type: 'event',
+        event: {
+          type: 'user/message',
+          seq: 1,
+          time: Date.now(),
+          data: { content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' }, role: 'user', id: 'probe-user' },
+        },
+      }];
+      let window = { entries: initial, hasMore: false, revision: 0, change: { kind: 'append', entries: [] } };
+      scope = {
+        listeners,
+        emit: (event) => {
+          const entry = { type: 'event', event };
+          window = {
+            ...window,
+            entries: [...window.entries, entry],
+            revision: window.revision + 1,
+            change: { kind: 'append', entries: [entry] },
+          };
+          for (const listener of listeners) listener();
+        },
+        snapshot: () => window,
+      };
+      chatScopes.set(sessionId, scope);
+      chatStreams.set(sessionId, { emit: scope.emit });
+    }
     return {
       sessionId,
       ready: Promise.resolve(),
@@ -319,14 +341,32 @@ const sessionsService = {
         },
         eventSource: {
           subscribe: (listener) => {
-            listeners.add(listener);
-            return () => listeners.delete(listener);
+            scope.listeners.add(listener);
+            return () => scope.listeners.delete(listener);
           },
-          getSnapshot: () => window,
+          getSnapshot: () => scope.snapshot(),
         },
       },
     };
   },
+};
+// The shell's `jobs` service: streams per-Session job rosters. The test can publish a roster and
+// notify like the real model does.
+const jobModel = { rows: {}, observed: {} };
+const jobListeners = new Set();
+const jobsService = {
+  state: {
+    getSnapshot: () => jobModel,
+    subscribe: (listener) => {
+      jobListeners.add(listener);
+      return () => jobListeners.delete(listener);
+    },
+  },
+  watchRows: () => () => {},
+};
+const setJobRows = (rows) => {
+  jobModel.rows = rows;
+  for (const listener of jobListeners) listener();
 };
 const sessionListListeners = new Set();
 let sessionSnapshot = { byId: sessionIndex };
@@ -454,6 +494,7 @@ const context = {
     }
     if (name === 'layout') return { selectPanel: () => {} };
     if (name === 'inputTriggers') return inputTriggersService;
+    if (name === 'jobs') return jobsService;
     return undefined;
   },
   provide: () => {},
@@ -650,7 +691,11 @@ console.log('board: member rows show what each member is doing');
 const rowOf = (alias) => [...panel.querySelectorAll('.dsc-row')].find((row) => row.textContent.includes(alias));
 const badgeOf = (alias) => rowOf(alias)?.querySelector('.dsc-badge');
 check('a running member shows the running dot', badgeOf('alpha')?.classList.contains('is-running') === true, badgeOf('alpha')?.className);
-check('with its label', rowOf('alpha')?.textContent.includes('statusRunning') === true, rowOf('alpha')?.textContent);
+check(
+  'a running member shows no word: the badge dot carries the state',
+  rowOf('alpha')?.textContent.includes('statusRunning') === false && rowOf('alpha')?.querySelector('.dsc-badge.is-running') !== null,
+  rowOf('alpha')?.textContent,
+);
 check('a member waiting on you shows the warning dot', badgeOf('beta')?.classList.contains('is-waiting') === true, badgeOf('beta')?.className);
 check('with its label', rowOf('beta')?.textContent.includes('statusWaiting') === true, rowOf('beta')?.textContent);
 check('nothing is marked unread while you are just watching', badgeOf('alpha')?.querySelector('.dsc-unread') === null && badgeOf('beta')?.querySelector('.dsc-unread') === null);
@@ -694,6 +739,34 @@ check(
   document.querySelectorAll('.dsc-notice.is-running').length === 2,
   JSON.stringify(noticeTexts()),
 );
+check('the notice rows carry no dot; the state is a background strip', document.querySelector('.dsc-notice-dot') === null);
+// The selected notice stays where it is while another one would outrank it; leaving message
+// mode releases the order again.
+const noticeRowIds = () => [...document.querySelectorAll('.dsc-notice')].map((node) => node.getAttribute('data-notice-session'));
+const firstRowBefore = noticeRowIds()[0];
+key(document.body, { key: 'i', code: 'KeyI', altKey: true });
+await tick(40);
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 }, completed: true },
+    'session-bbb': { id: 'session-bbb', running: true },
+  });
+});
+await tick(80);
+check(
+  'the selected notice is not pushed down by the unread-first order',
+  noticeRowIds()[0] === firstRowBefore
+    && document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === firstRowBefore,
+  JSON.stringify(noticeRowIds()),
+);
+key(document.body, { key: 'i', code: 'KeyI', altKey: true });
+await tick(40);
+check(
+  'leaving message mode releases the order again',
+  noticeRowIds()[0] !== firstRowBefore,
+  JSON.stringify(noticeRowIds()),
+);
+
 const storedNotices = JSON.parse(window.sessionStorage.getItem('dsc.notices.v1') ?? '[]');
 check(
   'the notice list is written to storage so a reload keeps it',
@@ -709,6 +782,12 @@ await React.act(async () => {
 await tick(80);
 const finished = [...document.querySelectorAll('.dsc-notice.is-done')].find((node) => node.textContent.includes('beta'));
 check('when it finishes the notice is marked done', finished !== undefined, JSON.stringify(noticeTexts()));
+check(
+  'a finished notice for another conversation is unread',
+  finished !== undefined && finished.classList.contains('is-unread')
+    && finished.textContent.includes('noticeUnread'),
+  finished === null ? 'none' : `${finished.className} / ${finished.textContent}`,
+);
 const openedBeforeDoneClick = opened.length;
 await React.act(async () => {
   finished?.click();
@@ -732,11 +811,23 @@ await React.act(async () => {
 });
 await tick(80);
 check('a finished notice appears again', [...document.querySelectorAll('.dsc-notice.is-done')].some((node) => node.textContent.includes('beta')));
+check(
+  'the fresh finished notice is unread again',
+  [...document.querySelectorAll('.dsc-notice.is-unread')].some((node) => node.textContent.includes('beta')),
+  JSON.stringify(noticeTexts()),
+);
 await React.act(async () => {
   publishSessions({ 'session-bbb': { id: 'session-bbb', retainedBy: { mainView: 1 }, completed: true } });
 });
 await tick(80);
 check('switching into the finished conversation keeps its notice', [...document.querySelectorAll('.dsc-notice.is-done')].some((node) => node.textContent.includes('beta')));
+check(
+  'switching into it marks the notice read, and it stays',
+  [...document.querySelectorAll('.dsc-notice.is-done.is-read')].some((node) => node.textContent.includes('beta'))
+    && [...document.querySelectorAll('.dsc-notice.is-done.is-unread')].some((node) => node.textContent.includes('beta')) === false
+    && document.querySelectorAll('.dsc-notice.is-done').length > 0,
+  JSON.stringify(noticeTexts()),
+);
 // Replying starts a new run: the finished notice gives way to a thinking one.
 await React.act(async () => {
   publishSessions({ 'session-bbb': { id: 'session-bbb', retainedBy: { mainView: 1 }, running: true } });
@@ -778,8 +869,8 @@ await React.act(async () => {
 });
 await tick(80);
 check(
-  'a run finishing in the conversation on screen shows the done notice',
-  [...document.querySelectorAll('.dsc-notice.is-done')].some((node) => node.textContent.includes('alpha')),
+  'a run finishing in the conversation on screen shows the done notice, already read',
+  [...document.querySelectorAll('.dsc-notice.is-done.is-read')].some((node) => node.textContent.includes('alpha')),
   JSON.stringify(noticeTexts()),
 );
 
@@ -1006,6 +1097,10 @@ const makeScroller = () => {
   node.grow = (extra) => {
     height += extra;
   };
+  // The shell reuses one scroll box for Chat/Memory; the chat view is the one carrying this slot.
+  const flow = document.createElement('div');
+  flow.setAttribute('data-slot', 'conversation.chat.flow');
+  node.appendChild(flow);
   document.body.appendChild(node);
   return node;
 };
@@ -1089,6 +1184,25 @@ rebuilt.dispatchEvent(new window.Event('scroll', { bubbles: true }));
 await tick(120);
 check(
   'a rebuilt conversation is put back at the remembered place instead of the reset zero',
+  rebuilt.scrollTop === 500,
+  `scrollTop=${rebuilt.scrollTop}`,
+);
+
+// Another conversation view (Memory) reuses the same scroll box; its scrolling must not overwrite
+// the chat's remembered place, and returning must restore it.
+const rebuiltFlow = rebuilt.querySelector('[data-slot="conversation.chat.flow"]');
+rebuiltFlow.remove(); // the shell swaps the chat flow out for the Memory view
+rebuilt.scrollTop = 0;
+await tick(60);
+rebuilt.scrollTop = 4000;
+rebuilt.dispatchEvent(new window.Event('scroll', { bubbles: true }));
+await tick(60);
+rebuilt.appendChild(rebuiltFlow); // back to Chat; the content is rebuilt from the top
+rebuilt.scrollTop = 0;
+document.body.appendChild(document.createElement('div'));
+await tick(140);
+check(
+  'scrolling another conversation view does not overwrite the chat place',
   rebuilt.scrollTop === 500,
   `scrollTop=${rebuilt.scrollTop}`,
 );
@@ -2253,6 +2367,165 @@ key(document.body, { key: 'ArrowRight', code: 'ArrowRight', altKey: true });
 await tick(80);
 check('Alt+Right cycles through to the blank conversation', opened.at(-1) === 'session-probe-blank', JSON.stringify(opened));
 regRegion.remove();
+
+console.log('scheduled runs: a run triggered by a scheduled message raises no notice');
+BOARD.groups[0].members.push({ id: 'm-sched', sessionId: 'session-sched', alias: 'sched', title: 'scheduled', cwd: '/tmp' });
+preloadedStreams.set('session-sched', [{
+  type: 'event',
+  event: {
+    type: 'user/message',
+    seq: 1,
+    time: Date.now(),
+    data: {
+      content: [{ type: 'text', text: '[SCHEDULE REMINDER]\nThis is a scheduled message from the user' }],
+      source: { kind: 'schedule' },
+      role: 'user',
+      id: 'sched-1',
+    },
+  },
+}]);
+const storedNoticeList = () => {
+  try { return JSON.parse(window.sessionStorage.getItem('dsc.notices.v1') ?? '[]'); } catch { return []; }
+};
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 } },
+    'session-sched': { id: 'session-sched', running: true },
+  });
+});
+await tick(120);
+check(
+  'a schedule-triggered run raises no running notice',
+  storedNoticeList().some((notice) => notice.sessionId === 'session-sched') === false,
+  JSON.stringify(storedNoticeList().map((notice) => `${notice.sessionId}:${notice.phase}`)),
+);
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 } },
+    'session-sched': { id: 'session-sched', completed: true },
+  });
+});
+await tick(120);
+check(
+  'and its finish raises no done notice either',
+  storedNoticeList().some((notice) => notice.sessionId === 'session-sched') === false,
+  JSON.stringify(storedNoticeList().map((notice) => `${notice.sessionId}:${notice.phase}`)),
+);
+// A manual reply in the same conversation is a normal run: it must still raise its notice.
+chatStreams.get('session-sched').emit({
+  type: 'user/message',
+  seq: 2,
+  time: Date.now(),
+  data: { content: [{ type: 'text', text: '请继续' }], source: { kind: 'user' }, role: 'user', id: 'manual-1' },
+});
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 } },
+    'session-sched': { id: 'session-sched', running: true },
+  });
+});
+await tick(120);
+check(
+  'a manual reply raises its notice again',
+  storedNoticeList().some((notice) => notice.sessionId === 'session-sched' && notice.phase === 'running'),
+  JSON.stringify(storedNoticeList().map((notice) => `${notice.sessionId}:${notice.phase}`)),
+);
+
+// A scheduled delivery can be visible as its inbox splice before the turn's user message lands.
+BOARD.groups[0].members.push({ id: 'm-sched2', sessionId: 'session-sched2', alias: 'sched2', title: 'scheduled-2', cwd: '/tmp' });
+preloadedStreams.set('session-sched2', [{
+  type: 'event',
+  event: {
+    type: 'agent/inbox/spliced',
+    seq: 1,
+    time: Date.now(),
+    data: {
+      target: 'next-turn',
+      start: 0,
+      inserted: [{
+        content: [{ type: 'text', text: '[SCHEDULE REMINDER]\nThis is a scheduled message from the user' }],
+        source: { kind: 'schedule' },
+        role: 'user',
+        id: 'sched-2',
+      }],
+    },
+  },
+}]);
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 } },
+    'session-sched2': { id: 'session-sched2', running: true },
+  });
+});
+await tick(120);
+check(
+  'a scheduled delivery seen as an inbox splice raises no notice either',
+  storedNoticeList().some((notice) => notice.sessionId === 'session-sched2') === false,
+  JSON.stringify(storedNoticeList().map((notice) => `${notice.sessionId}:${notice.phase}`)),
+);
+
+
+console.log('status: subagents and background jobs are distinguishable');
+const extraRegion = document.createElement('div');
+extraRegion.className = 'Mbwy4a_regionArea';
+extraRegion.getBoundingClientRect = () => ({ left: 12, top: 40, width: 240, height: 500, right: 252, bottom: 540 });
+document.body.appendChild(extraRegion);
+await React.act(async () => {
+  publishSessions({ 'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 }, running: true } });
+});
+await React.act(async () => {
+  panelRoot.render(React.createElement(iconEntry.component, iconProps));
+});
+await tick(120);
+// Alpha is thinking with one running subagent child.
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': {
+      id: 'session-aaa',
+      retainedBy: { mainView: 1 },
+      running: true,
+      projectionValues: { subagentCatalog: [{ id: 'session-child', mode: 'one-shot', label: 'kid' }] },
+    },
+    'session-child': { id: 'session-child', running: true, origin: 'subagent' },
+  });
+});
+await tick(160);
+const extraAlphaNotice = [...document.querySelectorAll('.dsc-mp-notices .dsc-notice')].find((node) => node.textContent.includes('alpha'));
+check(
+  'a running member with a running subagent shows the subagent count on its notice',
+  extraAlphaNotice !== undefined && extraAlphaNotice.textContent.includes('statusSubagent') && extraAlphaNotice.textContent.includes('1'),
+  extraAlphaNotice === null ? 'no notice' : extraAlphaNotice.textContent.trim(),
+);
+const extraAlphaRow = [...panelRootHost.querySelectorAll('.dsc-row')].find((row) => row.textContent.includes('alpha'));
+check(
+  'and on its member row',
+  extraAlphaRow !== undefined && extraAlphaRow.textContent.includes('statusSubagent'),
+  extraAlphaRow === null ? 'no row' : extraAlphaRow.textContent.trim(),
+);
+// A member that is idle as a process, but has one background job of its own still running.
+BOARD.groups[0].members.push({ id: 'm-jober', sessionId: 'session-jober', alias: 'jober', title: 'job owner', cwd: '/tmp' });
+setJobRows({ 'session-jober': [{ id: 'job-1', owner: 'session-jober', status: 'running' }] });
+await React.act(async () => {
+  publishSessions({
+    'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 } },
+    'session-jober': { id: 'session-jober' },
+  });
+});
+await tick(160);
+const extraJobNotice = [...document.querySelectorAll('.dsc-mp-notices .dsc-notice')].find((node) => node.textContent.includes('jober'));
+check(
+  'a live background job shows its count on the notice',
+  extraJobNotice !== undefined && extraJobNotice.textContent.includes('statusJobs') && extraJobNotice.textContent.includes('1'),
+  extraJobNotice === null ? 'no notice' : extraJobNotice.textContent.trim(),
+);
+const extraJobRow = [...panelRootHost.querySelectorAll('.dsc-row')].find((row) => row.textContent.includes('jober'));
+check(
+  'and the row labels the job state rather than plain running',
+  extraJobRow !== undefined && extraJobRow.textContent.includes('statusJobs'),
+  extraJobRow === null ? 'no row' : extraJobRow.textContent.trim(),
+);
+setJobRows({});
+extraRegion.remove();
 
 /* ------------------------------------------------------------------ result ------------------ */
 

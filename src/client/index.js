@@ -51,6 +51,8 @@ const zh = {
   copied: '已复制',
   noticeLabel: '已完成的消息',
   noticeDone: '已完成',
+  noticeUnread: '未读',
+  noticeRead: '已读',
   noticeRunning: '思考中',
   noticeWaiting: '等你回复',
   noticeUnknown: '会话',
@@ -83,6 +85,8 @@ const zh = {
   statusWaiting: '等你处理',
   statusDone: '已完成',
   statusUnread: '新',
+  statusSubagent: '子agent',
+  statusJobs: '后台任务',
   showSessions: '显示会话',
   groupChat: '群聊',
   groupChatHint: '群聊（普通会话界面，用 @成员 找人回答）',
@@ -140,6 +144,8 @@ const en = {
   copied: 'Copied',
   noticeLabel: 'Finished conversations',
   noticeDone: 'Finished',
+  noticeUnread: 'Unread',
+  noticeRead: 'Read',
   noticeRunning: 'Thinking',
   noticeWaiting: 'Waiting for you',
   noticeUnknown: 'Session',
@@ -172,6 +178,8 @@ const en = {
   statusWaiting: 'Needs you',
   statusDone: 'Done',
   statusUnread: 'new',
+  statusSubagent: 'Subagents',
+  statusJobs: 'Jobs',
   showSessions: 'Sessions',
   groupChat: 'Group chat',
   groupChatHint: 'Group chat — a normal conversation; mention @name to ask someone',
@@ -208,7 +216,7 @@ import { PanelBoundary, createPublisher, setReportDiagnostic } from './diagnosti
 // Re-exported so a test binds to the marker slot instead of hard-coding a second copy of the name;
 // the previous copy (`contextMenu.content`) is exactly what made this invisible.
 export { MARKER_SLOT } from './diagnostics.js';
-import { activeGroupHasSession, Controller, currentSessionIdOf, describeFollow, rememberMember, memberStatus, sessionStatusOf, noticeFor, orderedNotices, setNoticeMode, setNoticeSelected, noticeMuted, unmuteNotice, pushNotice, dismissNoticeFor, nextNoticeOf, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
+import { activeGroupHasSession, Controller, currentSessionIdOf, describeFollow, rememberMember, memberStatus, sessionStatusOf, noticeFor, orderedNotices, setNoticeMode, setNoticeSelected, noticeMuted, unmuteNotice, markNoticeRead, setRunSource, setJobCounts, jobCountOf, activeSubagentCount, pushNotice, dismissNoticeFor, nextNoticeOf, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
 import { createKeyboardLayer } from './keyboard.js';
 import { BtwOverlay } from './btw.js';
 import { createReadingMemory } from './reading.js';
@@ -305,6 +313,120 @@ export async function apply(ctx) {
   // The status each member had on the previous look, so only real transitions make news.
   const lastStatusKind = new Map();
   /**
+   * Which source started the current run of a Session. Scheduled deliveries carry
+   * `source.kind === 'schedule'` on their user message (or on the drain of the inbox that queued
+   * it), and a run started by one must stay quiet: the reader did not start it and has nothing to
+   * answer. The trigger event can land a moment after the run's status flips, so the first read
+   * also watches the Session's event window for it; until it is known the run is pending and says
+   * nothing.
+   */
+  const runSource = new Map(); // sessionId -> 'pending' | 'user' | 'schedule'
+  const pendingDone = new Map(); // sessionId -> notice payload awaiting the source read
+  const runStartedAt = new Map(); // sessionId -> epoch ms of the running transition
+  const runWatchers = new Map(); // sessionId -> { stop }
+  let latestTrace = null; // { byId, visible } of the last trace, for the async re-run
+  const retrace = () => {
+    if (latestTrace === null) return;
+    traceFinished(latestTrace.byId, latestTrace.visible);
+  };
+  /**
+   * The source a trigger event implies, or null for events that start no turn. A run also records
+   * injected context messages (`time-context`, `agent-instructions`, …) as `user/message`; those
+   * follow the real trigger in the stream and must not be mistaken for the run's source.
+   */
+  const triggerKindOf = (event) => {
+    if (event?.type === 'agent/inbox/spliced') {
+      const inserted = Array.isArray(event.data?.inserted) ? event.data.inserted : [];
+      const kinds = inserted.map((item) => item?.source?.kind).filter((kind) => typeof kind === 'string');
+      if (kinds.includes('schedule')) return 'schedule';
+      if (kinds.includes('user')) return 'user';
+      return null;
+    }
+    if (event?.type === 'user/message') {
+      const kind = event.data?.source?.kind;
+      if (kind === 'schedule') return 'schedule';
+      if (kind === 'user') return 'user';
+      return null;
+    }
+    return null;
+  };
+  const latestTrigger = (entries) => {
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const event = entries[index]?.event;
+      const kind = triggerKindOf(event);
+      if (kind !== null) return { kind, seq: event.seq ?? null, time: typeof event.time === 'number' ? event.time : 0 };
+    }
+    return null;
+  };
+  const settleRunSource = (sessionId, kind) => {
+    runSource.set(sessionId, kind);
+    setRunSource(sessionId, kind);
+    retrace();
+  };
+  const stopWatcher = (sessionId) => {
+    const watcher = runWatchers.get(sessionId);
+    if (watcher === undefined) return;
+    runWatchers.delete(sessionId);
+    try { watcher.stop(); } catch { /* already stopped */ }
+  };
+  /** Resolve the source of the current run; returns the known source or 'pending'. */
+  const checkRunSource = (sessionId) => {
+    const known = runSource.get(sessionId);
+    if (known === 'user' || known === 'schedule') return known;
+    if (runWatchers.has(sessionId)) return 'pending';
+    const sessions = ctx.get('sessions');
+    if (sessions?.retain === undefined) {
+      runSource.set(sessionId, 'user');
+      setRunSource(sessionId, 'user');
+      return 'user';
+    }
+    const startedAt = runStartedAt.get(sessionId) ?? Date.now();
+    let reference = null;
+    let unsubscribe = null;
+    let timer = 0;
+    const watcher = {
+      stop: () => {
+        if (timer !== 0) window.clearTimeout(timer);
+        try { unsubscribe?.(); } catch { /* ignore */ }
+        try { reference?.release?.(); } catch { /* ignore */ }
+      },
+    };
+    runWatchers.set(sessionId, watcher);
+    runSource.set(sessionId, 'pending');
+    setRunSource(sessionId, 'pending');
+    const finish = (kind) => {
+      if (runWatchers.get(sessionId) !== watcher) return;
+      stopWatcher(sessionId);
+      settleRunSource(sessionId, kind);
+    };
+    void (async () => {
+      try {
+        reference = sessions.retain(sessionId, { source: 'gateway' });
+        await reference.ready;
+        const source = reference.binding?.eventSource;
+        const scan = () => latestTrigger(source?.getSnapshot()?.entries ?? []);
+        const first = scan();
+        // A recent trigger belongs to this run; an older one is an earlier turn's and proves nothing.
+        if (first !== null && first.time >= startedAt - 20000) {
+          finish(first.kind);
+          return;
+        }
+        const baselineSeq = first?.seq ?? null;
+        unsubscribe = source?.subscribe(() => {
+          const now = scan();
+          if (now === null) return;
+          if (now.seq !== baselineSeq || now.time >= startedAt - 20000) finish(now.kind);
+        });
+        // It normally lands within a second or two; if it never does, fall back to a plain run so
+        // a manual run is not hidden forever.
+        timer = window.setTimeout(() => finish('user'), 8000);
+      } catch {
+        finish('user');
+      }
+    })();
+    return 'pending';
+  };
+  /**
    * Mirror every member's state into the bottom-left notices.
    *
    * A conversation that is thinking shows at once and stays; when it finishes, its entry turns
@@ -331,7 +453,8 @@ export async function apply(ctx) {
               completed: status.completionUnread === true,
             },
           };
-        const rawKind = memberStatus(member, view).kind;
+        const statusOfMember = memberStatus(member, view);
+        const rawKind = statusOfMember.kind;
         const previous = lastStatusKind.get(member.id);
         // The shell sets completionUnread only for sessions you are NOT looking at (`isMain`
         // suppresses it). A run that ends in the conversation on screen is still finished: treat the
@@ -344,27 +467,68 @@ export async function apply(ctx) {
           alias: member.alias,
           groupId: group.id,
           groupName: group.name,
+          subagents: statusOfMember.subagents ?? activeSubagentCount(member, view),
+          jobs: statusOfMember.jobs ?? jobCountOf(member.sessionId),
         };
         const existing = noticeFor(member.sessionId);
+        // A finished notice whose conversation is now on screen is read from here on.
+        if (member.sessionId === visible) markNoticeRead(member.sessionId);
         if (kind === 'running') {
           // A new run is the reader replying: the finished notice gives way to a thinking one. The
           // conversation on screen counts too — its notice shows while it is thinking. A clicked-away
-          // notice stays away until the phase changes.
+          // notice stays away until the phase changes. A run started by a scheduled delivery says
+          // nothing at all.
+          if (previous !== 'running') {
+            pendingDone.delete(member.sessionId);
+            stopWatcher(member.sessionId);
+            runSource.delete(member.sessionId);
+            setRunSource(member.sessionId, undefined);
+            runStartedAt.set(member.sessionId, Date.now());
+          }
+          const resolved = checkRunSource(member.sessionId);
+          if (resolved !== 'user') continue;
           if (existing !== null && existing.phase !== 'running') dismissNoticeFor(member.sessionId);
           if (noticeMuted(member.sessionId, 'running') !== true) pushNotice({ ...base, phase: 'running' });
         } else if (kind === 'waiting') {
+          const resolved = checkRunSource(member.sessionId);
+          if (resolved !== 'user') continue;
           if (noticeMuted(member.sessionId, 'waiting') !== true) pushNotice({ ...base, phase: 'waiting' });
         } else if (kind === 'done') {
+          const shouldPush = previous !== undefined && previous !== 'done';
+          const resolved = checkRunSource(member.sessionId);
+          if (resolved === 'pending') {
+            // Remember only a real transition: a conversation already finished on the first look
+            // (after a reload) must stay quiet even when the source read settles later.
+            if (shouldPush) pendingDone.set(member.sessionId, base);
+            continue;
+          }
+          const wasPending = pendingDone.has(member.sessionId);
+          pendingDone.delete(member.sessionId);
+          if (resolved === 'schedule') continue;
           unmuteNotice(member.sessionId);
-          if (previous !== undefined && previous !== 'done') pushNotice({ ...base, phase: 'done' });
+          // Update an existing done notice when only its subagent/job chips changed; a notice the
+          // reader dismissed (none left) is only re-added on a real transition.
+          const extrasChanged = existing !== null && existing.phase === 'done'
+            && ((existing.subagents ?? 0) !== (base.subagents ?? 0) || (existing.jobs ?? 0) !== (base.jobs ?? 0));
+          if (wasPending === true || shouldPush || extrasChanged) {
+            pushNotice({ ...base, phase: 'done', read: existing?.read === true || member.sessionId === visible });
+          }
         } else if (previous !== undefined) {
+          pendingDone.delete(member.sessionId);
           unmuteNotice(member.sessionId);
-          // Back to idle: a finished notice waits for the reply; anything else is cleared.
-          if (existing?.phase !== 'done') dismissNoticeFor(member.sessionId);
+          // Back to idle: a finished notice waits for the reply; anything else is cleared. Its chips
+          // still track any subagent/job left over from the finished run.
+          if (existing?.phase !== 'done') {
+            dismissNoticeFor(member.sessionId);
+          } else if ((existing.subagents ?? 0) !== (base.subagents ?? 0) || (existing.jobs ?? 0) !== (base.jobs ?? 0)) {
+            pushNotice({ ...base, phase: 'done', read: existing.read === true || member.sessionId === visible });
+          }
         }
       }
     }
+    jobSync();
   };
+  let jobSync = () => {};
 
   const syncSessions = () => {
     sessionList ??= ctx.get('sessions')?.list;
@@ -380,6 +544,7 @@ export async function apply(ctx) {
     setSessionIndex(byId);
     const visibleSession = currentSessionIdOf(byId);
     setCurrentShellSessionId(visibleSession);
+    latestTrace = { byId, visible: visibleSession };
     traceFinished(byId, visibleSession);
     // The Session on screen is the group's remembered place, however it was opened (a row click, a
     // shell list click, a shortcut). Without this a group switch returned to an older member.
@@ -387,6 +552,81 @@ export async function apply(ctx) {
     if (where !== null && where !== undefined) rememberMember(where.group.id, where.member.id);
     void checkClearedSession();
   };
+
+  // Background jobs: the shell streams a job roster per Session, so watch only the member Sessions
+  // that are running or already carry a live job (a live job outlives the run that started it);
+  // an idle Session costs no stream. Counts feed the member rows and notice cards so "background
+  // job running" reads differently from "the agent is thinking".
+  ctx.inject(['jobs'], (jobCtx) => {
+    const jobs = jobCtx.get('jobs');
+    if (jobs?.state === undefined || typeof jobs.watchRows !== 'function') return undefined;
+    const watched = new Map(); // sessionId -> release
+    const liveStatus = new Set(['running', 'stopping']);
+    let syncing = false;
+    let dirty = false;
+    const syncJobs = () => {
+      if (syncing === true) {
+        dirty = true;
+        return;
+      }
+      syncing = true;
+      let changed = false;
+      try {
+        do {
+          dirty = false;
+          const snapshot = typeof jobs.state.getSnapshot === 'function' ? jobs.state.getSnapshot() : jobs.state;
+          const rows = snapshot?.rows ?? {};
+          const members = new Set();
+          for (const group of latestBoardState?.data?.groups ?? []) {
+            if (group.archived === true) continue;
+            for (const member of group.members ?? []) members.add(member.sessionId);
+          }
+          const counts = {};
+          for (const [sessionId, list] of Object.entries(rows)) {
+            if (members.has(sessionId) !== true) continue;
+            const live = (Array.isArray(list) ? list : [])
+              .filter((job) => job?.owner === sessionId && liveStatus.has(job?.status)).length;
+            if (live > 0) counts[sessionId] = live;
+          }
+          if (setJobCounts(counts) === true) changed = true;
+          const byId = latestTrace?.byId ?? {};
+          const wanted = new Set();
+          for (const member of members) {
+            const status = sessionStatusOf(member);
+            const running = (status?.running ?? byId[member]?.running) === true;
+            if (running === true || counts[member] !== undefined) wanted.add(member);
+          }
+          for (const sessionId of wanted) {
+            if (watched.has(sessionId)) continue;
+            try {
+              watched.set(sessionId, jobs.watchRows(sessionId));
+            } catch {
+              /* no job rows for this Session; it just has no job count */
+            }
+          }
+          for (const [sessionId, release] of [...watched]) {
+            if (wanted.has(sessionId)) continue;
+            watched.delete(sessionId);
+            try { release?.(); } catch { /* already released */ }
+          }
+        } while (dirty === true);
+      } finally {
+        syncing = false;
+      }
+      if (changed === true) retrace();
+    };
+    const unsubscribe = typeof jobs.state.subscribe === 'function' ? jobs.state.subscribe(syncJobs) : undefined;
+    ctx.effect(() => () => {
+      unsubscribe?.();
+      for (const release of watched.values()) {
+        try { release?.(); } catch { /* already released */ }
+      }
+      watched.clear();
+    }, 'session-cards: background job rows');
+    jobSync = syncJobs;
+    syncJobs();
+    return () => {};
+  });
 
   let clearedCheckAt = 0;
 
