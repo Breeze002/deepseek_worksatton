@@ -36,6 +36,7 @@ function Icon({ name, size = 16 }) {
     users: 'M6 7.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4ZM2 13.2c0-1.8 1.8-2.9 4-2.9s4 1.1 4 2.9M11 6.4a1.8 1.8 0 1 0 0-3.6M12 13.2c0-1.4-.7-2.4-2-2.8',
     up: 'M8 12.5V3.5M4.5 7 8 3.5 11.5 7',
     down: 'M8 3.5v9M4.5 9 8 12.5 11.5 9',
+    order: 'M5.5 2.5v11M3 5l2.5-2.5L8 5M10.5 13.5v-11M8 11l2.5 2.5L13 11',
   };
   return h(
     'svg',
@@ -57,7 +58,7 @@ function Icon({ name, size = 16 }) {
 
 /** One member row, shared by the board list and the sidebar focus list. */
 
-function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, onRemove, onMove, canUp, canDown, onRename, displayAlias, bundled, pending, onBundle, onUnbundle, onBundleBlank, onCopyId }) {
+function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, onRemove, onMove, canUp, canDown, dragIndex, onRename, displayAlias, bundled, pending, onBundle, onUnbundle, onBundleBlank, onBundleOrder, onCopyId }) {
   const [copied, setCopied] = React.useState(false);
   const moveKeyDown = (event) => {
     if (onMove === undefined || event.ctrlKey !== true) return;
@@ -70,6 +71,7 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
     'div',
     {
       className: `dsc-row${active ? ' is-active' : ''}${pending ? ' is-pending' : ''}`,
+      ...(dragIndex === undefined ? {} : { 'data-drag-row': String(dragIndex) }),
       // Clicking a row must not move the keyboard focus: the caret belongs to the conversation, and
       // taking it here is what forced the reader to click the input again afterwards.
       onMouseDown: (event) => event.preventDefault(),
@@ -136,6 +138,15 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
             onClick: () => onUnbundle(member),
           }, h(Icon, { name: 'remove', size: 12 }))
         : null,
+      onBundleOrder
+        ? h('button', {
+            type: 'button',
+            className: 'dsc-icon-btn',
+            title: t('bundleOrder'),
+            disabled: busy,
+            onClick: () => onBundleOrder(),
+          }, h(Icon, { name: 'order', size: 12 }))
+        : null,
       onCopyId
         ? h('button', {
             type: 'button',
@@ -182,20 +193,6 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
               onRename(member, name);
             },
           }, h(Icon, { name: 'edit' }))
-        : null,
-      onMove
-        ? h(
-            'button',
-            { type: 'button', className: 'dsc-icon-btn', title: t('moveUp'), disabled: busy || canUp === false, onClick: () => onMove(member, -1) },
-            h(Icon, { name: 'up', size: 13 }),
-          )
-        : null,
-      onMove
-        ? h(
-            'button',
-            { type: 'button', className: 'dsc-icon-btn', title: t('moveDown'), disabled: busy || canDown === false, onClick: () => onMove(member, 1) },
-            h(Icon, { name: 'down', size: 13 }),
-          )
         : null,
       onOpen
         ? h(

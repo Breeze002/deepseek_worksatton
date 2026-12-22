@@ -8,7 +8,7 @@
 import { CardStore } from '../lib/store.js';
 import { archivedIdsOf, withoutArchived, createArchivedReader } from '../lib/archived.js';
 import { createClearRegistry, decideClear, membershipTransfer } from '../lib/clear.js';
-import { displayRows, nextInBundle, partnerOf, partnerSessionOf, partnersOf, replaceInBundle, rowAlias, withBundle, withoutBundle } from '../lib/bundle.js';
+import { displayRows, nextInBundle, partnerOf, partnerSessionOf, partnersOf, reorderBundle, replaceInBundle, rowAlias, withBundle, withoutBundle } from '../lib/bundle.js';
 import { attentionOrder, dismissNotice, nextNotice, noteFinished } from '../lib/notify.js';
 import { answerTextOf, buildBtwPrompt, childSessionDirNames, filterExistingChildren, mayRemoveChildDir, rosterFromDescendants, sessionsRootPath } from '../lib/btw.js';
 import { newId } from '../lib/model.js';
@@ -99,6 +99,22 @@ check('the row names all of them', rowAlias(threeRows[0]) === '甲 + 乙 + 丙',
 check('every partner lists the rest', partnersOf(three, 'g1', 'm2').length === 2, JSON.stringify(partnersOf(three, 'g1', 'm2')));
 check('Alt+Right walks to the next member', nextInBundle(three, 'g1', members, 'session-a', 1)?.sessionId === 'session-b', JSON.stringify(nextInBundle(three, 'g1', members, 'session-a', 1)));
 check('Alt+Left wraps to the last member', nextInBundle(three, 'g1', members, 'session-a', -1)?.sessionId === 'session-c', JSON.stringify(nextInBundle(three, 'g1', members, 'session-a', -1)));
+const reordered = reorderBundle(three, 'g1', ['m1', 'm3', 'm2']);
+check('a bundle order can be rearranged', reordered[0]?.ids?.join() === 'm1,m3,m2', JSON.stringify(reordered[0]?.ids));
+check('the Alt+arrow cycle follows the new order', nextInBundle(reordered, 'g1', members, 'session-a', 1)?.sessionId === 'session-c', JSON.stringify(nextInBundle(reordered, 'g1', members, 'session-a', 1)));
+check('reordering with the same ids is a no-op', reorderBundle(three, 'g1', ['m1', 'm2', 'm3']) === three);
+check('reordering needs exactly the bundle ids', reorderBundle(three, 'g1', ['m1', 'm2']) === three);
+const rotated = reorderBundle(three, 'g1', ['m2', 'm1', 'm3']);
+check(
+  'the row names its partners in the Alt+arrow order',
+  rowAlias(displayRows(groupWith, rotated)[0]) === '甲 + 丙 + 乙',
+  rowAlias(displayRows(groupWith, rotated)[0]),
+);
+check(
+  'which matches what Alt+Right opens from the row primary',
+  nextInBundle(rotated, 'g1', members, 'session-a', 1)?.sessionId === 'session-c',
+  JSON.stringify(nextInBundle(rotated, 'g1', members, 'session-a', 1)),
+);
 const unpaired = withoutBundle(three, 'g1', 'm2');
 const cleared = replaceInBundle(three, 'g1', 'm2', 'm9');
 const replacedGroup = { id: 'g1', members: [members[0], members[2], { id: 'm9', sessionId: 'session-9', alias: '丁' }] };
@@ -165,6 +181,16 @@ await store.execute({ commandId: repeated, action: 'moveMember', groupId: group.
 check('a repeated command id is a no-op', order() === once, once);
 
 check('the reordered list was persisted', Array.isArray(saved?.groups?.[0]?.members) && saved.groups[0].members.map((member) => member.sessionId).join() === order(), order());
+
+await store.execute({ commandId: newId(), action: 'reorderMembers', groupId: group.id, ids: [second, first, third] });
+check('a full member order can be set at once', order() === 'session-2,session-1,session-3', order());
+const incomplete = await store.execute({ commandId: newId(), action: 'reorderMembers', groupId: group.id, ids: [second, first] }).then(() => null, (failure) => failure);
+check('an incomplete order is refused', incomplete !== null && String(incomplete.message).includes('不完整'), String(incomplete?.message));
+const duplicated = await store.execute({ commandId: newId(), action: 'reorderMembers', groupId: group.id, ids: [second, first, first] }).then(() => null, (failure) => failure);
+check('an order with a repeated member is refused', duplicated !== null, String(duplicated?.message));
+const foreign = await store.execute({ commandId: newId(), action: 'reorderMembers', groupId: group.id, ids: [second, first, 'missing'] }).then(() => null, (failure) => failure);
+check('an order with an unknown member is refused', foreign !== null, String(foreign?.message));
+check('the refused orders changed nothing', order() === 'session-2,session-1,session-3', order());
 
 await store.execute({
   commandId: newId(),

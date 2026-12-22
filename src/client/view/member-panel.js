@@ -10,8 +10,10 @@ import React from 'react';
 import { NS } from '../constants.js';
 import { CSS } from '../styles.js';
 import { Glyph, Icon, MemberRow } from './parts.js';
-import { displayRows, rowAlias, withBundle, withoutBundle } from '../../../lib/bundle.js';
+import { displayRows, reorderBundle, rowAlias, withBundle, withoutBundle } from '../../../lib/bundle.js';
 import { NoticeItems } from './notify.js';
+import { Modal } from './dialogs.js';
+import { useLongPressDrag } from './drag-order.js';
 import {
   focusCtx,
   focusState,
@@ -71,6 +73,7 @@ function MemberPanel() {
   const bundles = ui.bundles ?? [];
   // Which member is waiting to be paired: the next bundle press completes the pair.
   const [pendingBundle, setPendingBundle] = React.useState(null);
+  const [bundleOrder, setBundleOrder] = React.useState(null);
   const activeGroupId = useActiveGroup();
   const owner = groupOfSession(state, currentSession, activeGroupId);
   // The cover stays out of an unrelated Session: the group switch also moves that Session, so the
@@ -78,6 +81,21 @@ function MemberPanel() {
   const chosen = owner === null ? undefined : orderedGroups(state).find((candidate) => candidate.id === activeGroupId);
   const group = chosen ?? (owner === null ? null : owner.group);
   const visible = group !== null && dismissed !== true;
+
+  // Long-press a member row and drag it onto another to reorder the group. Bundled rows move as
+  // one unit: the group ids are regrouped in the displayed (cycle) order of each bundle.
+  const dragStart = useLongPressDrag((from, to) => {
+    if (!active || group === null) return;
+    const rows = displayRows(group, bundles);
+    if (from < 0 || to < 0 || from >= rows.length || to >= rows.length || from === to) return;
+    const next = [...rows];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    const ids = next.flatMap((row) => [row.member.id, ...(row.partners ?? []).map((partner) => partner.id)]);
+    if (ids.length !== group.members.length) return;
+    void active.execute({ commandId: newCommandId(), action: 'reorderMembers', groupId: group.id, ids })
+      .catch((failure) => active.reportError(failure));
+  });
 
   React.useEffect(() => {
     setDismissed(false);
@@ -141,6 +159,18 @@ function MemberPanel() {
     }
   };
 
+  const moveBundleRow = (index, delta) => {
+    setBundleOrder((current) => {
+      if (current === null) return current;
+      const to = index + delta;
+      if (to < 0 || to >= current.ids.length) return current;
+      const ids = [...current.ids];
+      const [moved] = ids.splice(index, 1);
+      ids.splice(to, 0, moved);
+      return { ...current, ids };
+    });
+  };
+
   const removeMember = async (member) => {
     if (!active) return;
     try {
@@ -190,7 +220,7 @@ function MemberPanel() {
     ),
     h(
       'div',
-      { className: 'dsc-mp-list' },
+      { className: 'dsc-mp-list', 'data-drag-list': '', onPointerDown: dragStart },
       h(MemberRow, {
         key: '__chat__',
         t,
@@ -210,6 +240,7 @@ function MemberPanel() {
           key: member.id,
           t,
           member: shown,
+          dragIndex: index,
           displayAlias: rowAlias(row),
           bundled: partner !== null,
           pending: pendingBundle === member.id,
@@ -240,6 +271,14 @@ function MemberPanel() {
             setPendingBundle(null);
           },
           onUnbundle: partners.length === 0 ? undefined : () => setBundles(withoutBundle(bundles, group.id, member.id)),
+          onBundleOrder: partners.length === 0 ? undefined : () => {
+            const current = bundles.find((candidate) => candidate?.groupId === group.id
+              && Array.isArray(candidate.ids) && candidate.ids.includes(member.id));
+            if (current === undefined) return;
+            const ids = [...current.ids];
+            const at = ids.indexOf(member.id);
+            setBundleOrder({ groupId: group.id, ids: at > 0 ? [...ids.slice(at), ...ids.slice(0, at)] : ids });
+          },
           // A blank conversation in this member's workspace, added to the group and paired at once.
           // A bundled row carries several Sessions: copy them all, one per line, so every id in the
           // row is obtainable (the single button used to hand out the primary one only).
@@ -305,6 +344,52 @@ function MemberPanel() {
           }
         },
       }),
+    ),
+    bundleOrder === null ? null : h(
+      Modal,
+      {
+        title: t('bundleOrder'),
+        onClose: () => setBundleOrder(null),
+        onSubmit: () => {
+          // A bundle is a cycle: rotate the edited list so the row's primary member (the first in
+          // group order) comes first, which keeps the row alias and the Alt+arrow cycle in step.
+          const edited = bundleOrder.ids;
+          const primaryId = group.members.find((candidate) => edited.includes(candidate.id))?.id;
+          const at = primaryId === undefined ? -1 : edited.indexOf(primaryId);
+          const ids = at > 0 ? [...edited.slice(at), ...edited.slice(0, at)] : edited;
+          setBundles(reorderBundle(bundlesNow(), bundleOrder.groupId, ids));
+          setBundleOrder(null);
+        },
+        submitLabel: { cancel: t('cancel'), submit: t('save'), busy: t('busy') },
+        busy: state.busy,
+        error: null,
+      },
+      h(
+        'div',
+        { className: 'dsc-bundle-order' },
+        bundleOrder.ids.map((id, index) => {
+          const target = group.members.find((candidate) => candidate.id === id);
+          return h(
+            'div',
+            { className: 'dsc-bundle-row', key: id },
+            h('span', { className: 'dsc-bundle-name' }, target?.alias ?? id),
+            h('button', {
+              type: 'button',
+              className: 'dsc-icon-btn',
+              title: t('moveUp'),
+              disabled: index === 0,
+              onClick: () => moveBundleRow(index, -1),
+            }, h(Icon, { name: 'up', size: 12 })),
+            h('button', {
+              type: 'button',
+              className: 'dsc-icon-btn',
+              title: t('moveDown'),
+              disabled: index === bundleOrder.ids.length - 1,
+              onClick: () => moveBundleRow(index, 1),
+            }, h(Icon, { name: 'down', size: 12 })),
+          );
+        }),
+      ),
     ),
     state.error
       ? h('div', { className: 'dsc-mp-error', role: 'alert' }, state.error)

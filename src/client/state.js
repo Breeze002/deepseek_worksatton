@@ -145,40 +145,40 @@ class Controller {
   /** A blank conversation in this Session's workspace, to bundle with it. */
   async bundleBlank(sessionId, cwd) {
     const request = typeof cwd === 'string' && cwd.length > 0 ? { sessionId, cwd } : { sessionId };
-    const result = await this.remote.bundleBlank(request, this.life.signal);
+    const result = await this.remote.bundleBlank(request, this.disposal.signal);
     if (!result.ok) throw result.error;
     return result.value;
   }
 
   /** Archive the Session the finished `/clear` replaced. */
   async finishClear() {
-    const result = await this.remote.finishClear({}, this.life.signal);
+    const result = await this.remote.finishClear({}, this.disposal.signal);
     if (!result.ok) throw result.error;
     return result.value;
   }
 
   /** What a `/clear` asked for: the Session to replace and the settings to keep. */
   async takeClearPlan() {
-    const result = await this.remote.takeClearPlan({}, this.life.signal);
+    const result = await this.remote.takeClearPlan({}, this.disposal.signal);
     if (!result.ok) throw result.error;
     return result.value;
   }
 
   /** Put the replaced Session's model onto the Client-created blank Session. */
   async applyClearModel(sessionId) {
-    const result = await this.remote.applyClearModel({ sessionId }, this.life.signal);
+    const result = await this.remote.applyClearModel({ sessionId }, this.disposal.signal);
     if (!result.ok) throw result.error;
     return result.value;
   }
 
   async uiState() {
-    const result = await this.remote.uiState({}, this.life.signal);
+    const result = await this.remote.uiState({}, this.disposal.signal);
     if (!result.ok) throw result.error;
     return result.value;
   }
 
   async setUiState(patch) {
-    const result = await this.remote.setUiState(patch, this.life.signal);
+    const result = await this.remote.setUiState(patch, this.disposal.signal);
     if (!result.ok) throw result.error;
     return result.value;
   }

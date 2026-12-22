@@ -641,19 +641,44 @@ await React.act(async () => {
   boardHost.querySelector('.dsc-modal')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 });
 
-console.log('board: members can be reordered, which changes the Alt+1…9 mapping');
+console.log('board: members can be reordered by long-press drag (move buttons are gone)');
 const firstRow = [...boardHost.querySelectorAll('.dsc-row')].filter((row) => !row.textContent.includes('groupChat'))[0];
-check('rows offer move controls', firstRow?.querySelector('button[title="moveDown"]') !== null);
+check(
+  'rows no longer offer move buttons',
+  firstRow?.querySelector('button[title="moveUp"], button[title="moveDown"]') === null,
+);
+check('but they are drag targets', firstRow?.getAttribute('data-drag-row') === '0', firstRow?.getAttribute('data-drag-row') ?? 'none');
 await React.act(async () => {
-  firstRow?.querySelector('button[title="moveDown"]')?.click();
+  key(firstRow?.querySelector('.dsc-row-main'), { key: 'ArrowDown', code: 'ArrowDown', ctrlKey: true });
 });
 const move = commands.at(-1);
 check(
-  'the move-down control asks the host to reorder that member',
+  'Ctrl+ArrowDown still asks the host to reorder that member',
   move?.action === 'moveMember' && move?.memberId === 'm1' && move?.toIndex === 1,
   JSON.stringify(move),
 );
-check('the first row cannot move up', firstRow?.querySelector('button[title="moveUp"]')?.disabled === true);
+// Long-press (350 ms), drag onto the next row, release: one reorderMembers command with the new order.
+const dragRows = [...boardHost.querySelectorAll('.dsc-members [data-drag-row]')];
+for (const [index, row] of dragRows.entries()) {
+  row.getBoundingClientRect = () => ({ left: 0, right: 100, top: index * 40, bottom: index * 40 + 40, width: 100, height: 40 });
+}
+const countBeforeDrag = commands.length;
+await React.act(async () => {
+  dragRows[0]?.querySelector('.dsc-row-main')?.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: 20 }));
+});
+await tick(400);
+await React.act(async () => {
+  window.dispatchEvent(new window.MouseEvent('pointermove', { clientY: 60, clientX: 10 }));
+  window.dispatchEvent(new window.MouseEvent('pointerup', { clientY: 60, clientX: 10 }));
+});
+await tick(60);
+const dragCommand = commands.at(-1);
+check(
+  'a long-press drag asks the host to reorder the members',
+  commands.length === countBeforeDrag + 1 && dragCommand?.action === 'reorderMembers'
+    && Array.isArray(dragCommand?.ids) && dragCommand.ids[0] === 'm2' && dragCommand.ids[1] === 'm1',
+  JSON.stringify(dragCommand),
+);
 
 const aliasBefore = firstRow?.querySelector('.dsc-row-alias')?.textContent ?? '';
 const renameButton = firstRow?.querySelector('button[title="rename"]');
@@ -685,7 +710,6 @@ await React.act(async () => {
   renameButton?.click();
 });
 check('a blank name sends nothing', commands.length === countBeforeCancel, String(commands.length - countBeforeCancel));
-check('the first row cannot move up', firstRow?.querySelector('button[title="moveUp"]')?.disabled === true);
 
 console.log('board: member rows show what each member is doing');
 const rowOf = (alias) => [...panel.querySelectorAll('.dsc-row')].find((row) => row.textContent.includes(alias));
@@ -2366,6 +2390,52 @@ await tick(60);
 key(document.body, { key: 'ArrowRight', code: 'ArrowRight', altKey: true });
 await tick(80);
 check('Alt+Right cycles through to the blank conversation', opened.at(-1) === 'session-probe-blank', JSON.stringify(opened));
+
+// Reordering a bundle: move the third member to second; the Alt+arrow cycle follows the new order.
+const regOrderButton = regRow('alpha')?.querySelector('button[title="bundleOrder"]');
+check('a bundled row offers the bundle-order editor', regOrderButton !== null && regOrderButton !== undefined);
+await React.act(async () => {
+  regOrderButton?.click();
+});
+await tick(60);
+const regModal = document.querySelector('.dsc-modal');
+const modalNames = () => [...(regModal?.querySelectorAll('.dsc-bundle-name') ?? [])].map((node) => node.textContent).join(' | ');
+check(
+  'the bundle-order editor lists the bundled members in order',
+  regModal !== null && modalNames() === 'alpha | beta | alpha 空白',
+  modalNames(),
+);
+const modalRows = regModal === null ? [] : [...regModal.querySelectorAll('.dsc-bundle-row')];
+await React.act(async () => {
+  modalRows[2]?.querySelector('button[title="moveUp"]')?.click();
+});
+await tick(40);
+check(
+  'moving the third member up changes the editor order',
+  modalNames() === 'alpha | alpha 空白 | beta',
+  modalNames(),
+);
+await React.act(async () => {
+  regModal?.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+});
+await tick(120);
+check(
+  'saving applies the new order to the row',
+  regRow('alpha')?.querySelector('.dsc-row-alias')?.textContent.trim() === 'alpha + alpha 空白 + beta',
+  regRow('alpha')?.querySelector('.dsc-row-alias')?.textContent ?? 'no row',
+);
+await React.act(async () => {
+  publishSessions({ 'session-aaa': { id: 'session-aaa', retainedBy: { mainView: 1 } } });
+});
+await tick(60);
+opened.length = 0;
+key(document.body, { key: 'ArrowRight', code: 'ArrowRight', altKey: true });
+await tick(80);
+check(
+  'Alt+Right now goes straight to the reordered second member',
+  opened.at(-1) === 'session-probe-blank',
+  JSON.stringify(opened),
+);
 regRegion.remove();
 
 console.log('scheduled runs: a run triggered by a scheduled message raises no notice');

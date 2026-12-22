@@ -5,6 +5,7 @@ import { CSS } from '../styles.js';
 import { Btn, Icon, MemberRow, revealInScroller } from './parts.js';
 import { AddMemberForm, CreateGroupForm, Modal, NewSessionForm } from './dialogs.js';
 import { pullFocusToComposer } from '../focus-left.js';
+import { useLongPressDrag } from './drag-order.js';
 import { renameMember } from '../state.js';
 import { getCurrentShellSessionId, getGroupChat, groupMembersOf, markMemberSeen, memberStatus, newCommandId, noteMemberStatus, setFocus, useController, useControllerState, useFocus, useJobCounts, useRunSources, useSessionIndex, useUnread, enterFocus, exitFocus } from '../state.js';
 
@@ -41,6 +42,15 @@ function Board({ ctx, slotProps }) {
 
   const groups = (state.data?.groups ?? []).filter((group) => !group.archived);
   const group = groups.find((candidate) => candidate.id === state.groupId) ?? groups[0] ?? null;
+  // Long-press a member row and drag it onto another to reorder the group.
+  const dragStart = useLongPressDrag((from, to) => {
+    if (active === null || active === undefined || group === null) return;
+    const ids = group.members.map((member) => member.id);
+    if (from < 0 || to < 0 || from >= ids.length || to >= ids.length || from === to) return;
+    const [moved] = ids.splice(from, 1);
+    ids.splice(to, 0, moved);
+    void active.execute({ commandId: newCommandId(), action: 'reorderMembers', groupId: group.id, ids }).catch((failure) => active.reportError(failure));
+  });
 
   // The Workspace that owns the group's first member: where a brand-new member session goes.
   // The slot hook is captured once: calling it conditionally changed the hook count between
@@ -366,7 +376,7 @@ function Board({ ctx, slotProps }) {
               { className: 'dsc-box' },
               h(
               'div',
-              { className: 'dsc-members' },
+              { className: 'dsc-members', 'data-drag-list': '', onPointerDown: dragStart },
               // The group chat sits with the members: one row, opened like any other.
               h(MemberRow, {
                 key: '__chat__',
@@ -384,6 +394,7 @@ function Board({ ctx, slotProps }) {
                       key: member.id,
                       t,
                       member,
+                      dragIndex: index,
                       busy: state.busy,
                       active: member.id === focus.memberId,
                       hint: index < 9 ? `Alt+${index + 1}` : undefined,
