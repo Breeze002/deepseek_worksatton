@@ -399,6 +399,25 @@ const inputTriggersService = {
   },
 };
 
+const noteStore = {};
+const savedNotes = [];
+const sidebarRightState = { calls: [], tabs: [] };
+const sidebarRightService = {
+  tabsIn: (sessionId) => sidebarRightState.tabs.filter((tab) => tab.sessionId === sessionId),
+  openTab: (kind) => {
+    sidebarRightState.calls.push(['open', kind]);
+    sidebarRightState.tabs.push({
+      id: `note-tab-${sidebarRightState.tabs.length + 1}`,
+      kind,
+      sessionId: window.__sessionCards?.currentSessionId?.() ?? undefined,
+    });
+  },
+  closeIn: (sessionId, tabId) => {
+    sidebarRightState.calls.push(['close', tabId]);
+    sidebarRightState.tabs = sidebarRightState.tabs.filter((tab) => tab.id !== tabId);
+  },
+};
+
 const context = {
   slots: {
     inject: (name, installer) => {
@@ -458,6 +477,12 @@ const context = {
         globalThis.__btwMerges = [...(globalThis.__btwMerges ?? []), turns];
         return { ok: true, value: { accepted: true } };
       },
+      noteGet: async ({ sessionId }) => ({ ok: true, value: { note: noteStore[sessionId] ?? null } }),
+      noteSave: async ({ sessionId, note }) => {
+        savedNotes.push({ sessionId, note });
+        noteStore[sessionId] = { blocks: note.blocks, updatedAt: Date.now() };
+        return { ok: true, value: { saved: true, updatedAt: Date.now() } };
+      },
       setUiState: async (patch) => {
         // Mirror the Host: the patch is merged into the stored ui state and echoed back, which is
         // what lets `adoptUiState` keep the bundle/session pairing the keyboard reads.
@@ -494,6 +519,7 @@ const context = {
     }
     if (name === 'layout') return { selectPanel: () => {} };
     if (name === 'inputTriggers') return inputTriggersService;
+    if (name === 'sidebarRight') return sidebarRightService;
     if (name === 'jobs') return jobsService;
     return undefined;
   },
@@ -2596,6 +2622,223 @@ check(
 );
 setJobRows({});
 extraRegion.remove();
+
+console.log('notepad: Alt+O opens and closes the right-sidebar tab');
+const draftComposer = document.createElement('textarea');
+draftComposer.setAttribute('data-composer-input', '');
+draftComposer.value = '草稿内容';
+document.body.appendChild(draftComposer);
+sidebarRightState.calls.length = 0;
+sidebarRightState.tabs = [];
+key(document.body, { key: 'o', code: 'KeyO', altKey: true });
+await tick(60);
+check(
+  'Alt+O asks the shell to open the notepad tab',
+  sidebarRightState.calls.at(-1)?.[0] === 'open' && sidebarRightState.calls.at(-1)?.[1] === 'sessionNote',
+  JSON.stringify(sidebarRightState.calls),
+);
+// A held Alt+O (auto-repeat) and a duplicate layer must not open-and-close in one press.
+const callsAfterOpen = sidebarRightState.calls.length;
+key(document.body, { key: 'o', code: 'KeyO', altKey: true, repeat: true });
+key(document.body, { key: 'o', code: 'KeyO', altKey: true, repeat: true });
+await tick(60);
+check(
+  'a repeated Alt+O does not close the notepad it just opened',
+  sidebarRightState.calls.length === callsAfterOpen && sidebarRightState.calls.at(-1)?.[0] === 'open',
+  JSON.stringify(sidebarRightState.calls),
+);
+await tick(400);
+key(document.body, { key: 'o', code: 'KeyO', altKey: true });
+await tick(60);
+check(
+  'Alt+O again closes the open notepad tab',
+  sidebarRightState.calls.at(-1)?.[0] === 'close',
+  JSON.stringify(sidebarRightState.calls),
+);
+await tick(700);
+check(
+  'closing the notepad returns to the composer with the caret at the end of the draft',
+  document.activeElement === draftComposer && draftComposer.selectionStart === draftComposer.value.length,
+  `${document.activeElement?.tagName ?? 'none'} ${draftComposer.selectionStart}/${draftComposer.value.length}`,
+);
+draftComposer.remove();
+// The shell may pull the caret back to the composer while revealing the sidebar; Alt+O takes it
+// back to the notepad's last line for a short moment.
+await tick(400);
+const fakeNote = document.createElement('div');
+fakeNote.className = 'dsc-notepad';
+const fakeNoteArea = document.createElement('textarea');
+fakeNoteArea.className = 'dsc-notepad-text';
+fakeNoteArea.value = '记事板内容';
+fakeNote.appendChild(fakeNoteArea);
+document.body.appendChild(fakeNote);
+draftComposer.value = '草稿';
+draftComposer.focus();
+sidebarRightState.tabs = [];
+key(document.body, { key: 'o', code: 'KeyO', altKey: true });
+await tick(80);
+await React.act(async () => {
+  draftComposer.focus();
+});
+await tick(700);
+check(
+  'Alt+O re-takes the caret from the composer for the notepad',
+  document.activeElement === fakeNoteArea && fakeNoteArea.selectionStart === fakeNoteArea.value.length,
+  `${document.activeElement?.tagName ?? 'none'} ${fakeNoteArea.selectionStart}/${fakeNoteArea.value.length}`,
+);
+fakeNote.remove();
+console.log('notepad: per-conversation text & image blocks, saved to the Host');
+const noteEntry = registered.find((entry) => entry.name === 'sidebar.right.pane.tab' && entry.options?.key === 'session-cards-note');
+const noteTitleEntry = registered.find((entry) => entry.name === 'sidebar.right.pane.tab.title' && entry.options?.key === 'session-cards-note');
+check('the right sidebar has a notepad tab body and title', noteEntry !== undefined && noteTitleEntry !== undefined);
+noteStore['session-note-a'] = {
+  blocks: [
+    { id: 'b1', type: 'text', text: '旧记录' },
+    { id: 'b2', type: 'image', dataUrl: 'data:image/png;base64,AA', name: 'shot.png' },
+    { id: 'b3', type: 'text', text: '图后' },
+  ],
+  updatedAt: 1,
+};
+const noteHost = document.createElement('div');
+document.body.appendChild(noteHost);
+const noteRoot = createRoot(noteHost);
+await React.act(async () => {
+  noteRoot.render(React.createElement(noteEntry.component, { sessionId: 'session-note-a', t: (key) => key }));
+});
+await tick(80);
+const noteTextareas = [...noteHost.querySelectorAll('.dsc-notepad-text')];
+check(
+  'a stored notepad loads as mixed text and image blocks',
+  noteTextareas.length === 2 && noteHost.querySelectorAll('.dsc-notepad-image img').length === 1
+    && noteTextareas[0].value === '旧记录' && noteTextareas[1].value === '图后',
+  noteTextareas.map((node) => node.value).join(' | '),
+);
+const setNoteText = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+await React.act(async () => {
+  setNoteText.call(noteTextareas[1], '图后改了');
+  noteTextareas[1].dispatchEvent(new window.Event('input', { bubbles: true }));
+});
+await tick(700);
+const noteSaved = savedNotes.filter((entry) => entry.sessionId === 'session-note-a').at(-1);
+check(
+  'editing a text block auto-saves the ordered blocks',
+  noteSaved?.note?.blocks?.length === 3 && noteSaved.note.blocks[2].text === '图后改了'
+    && noteSaved.note.blocks[1].type === 'image',
+  JSON.stringify(noteSaved?.note?.blocks?.map((block) => block.type) ?? []),
+);
+// Ctrl+S saves at once instead of opening the browser's save dialog.
+const noteShortcutArea = noteHost.querySelector('.dsc-notepad-text');
+await React.act(async () => {
+  setNoteText.call(noteShortcutArea, '快捷键保存');
+  noteShortcutArea.dispatchEvent(new window.Event('input', { bubbles: true }));
+});
+let shortcutPrevented = false;
+await React.act(async () => {
+  const shortcut = new window.KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true });
+  noteShortcutArea.dispatchEvent(shortcut);
+  shortcutPrevented = shortcut.defaultPrevented;
+});
+await tick(80);
+const shortcutSaved = savedNotes.filter((entry) => entry.sessionId === 'session-note-a').at(-1);
+check(
+  'Ctrl+S saves the notepad immediately and cancels the browser dialog',
+  shortcutPrevented === true && shortcutSaved?.note?.blocks?.[0]?.text === '快捷键保存',
+  `${shortcutPrevented} ${shortcutSaved?.note?.blocks?.[0]?.text ?? 'none'}`,
+);
+await React.act(async () => {
+  noteHost.querySelector('.dsc-notepad-image-remove')?.click();
+});
+await tick(700);
+const noteRemoved = savedNotes.filter((entry) => entry.sessionId === 'session-note-a').at(-1);
+check(
+  'removing an image leaves the text blocks in order',
+  noteRemoved?.note?.blocks?.map((block) => block.type).join() === 'text,text',
+  JSON.stringify(noteRemoved?.note?.blocks?.map((block) => block.type) ?? []),
+);
+await React.act(async () => {
+  noteRoot.render(React.createElement(noteEntry.component, { sessionId: 'session-note-b', t: (key) => key }));
+});
+await tick(80);
+check(
+  'another Session opens its own empty notepad',
+  noteHost.querySelectorAll('.dsc-notepad-image').length === 0 && noteHost.querySelectorAll('.dsc-notepad-text').length === 1
+    && noteHost.querySelector('.dsc-notepad-text')?.value === '',
+  noteHost.textContent.slice(0, 80),
+);
+// A note ending with an image gets a fresh paragraph when blank space is clicked.
+noteStore['session-note-d'] = {
+  blocks: [
+    { id: 'd1', type: 'text', text: '前面' },
+    { id: 'd2', type: 'image', dataUrl: 'data:image/png;base64,AA' },
+  ],
+  updatedAt: 1,
+};
+await React.act(async () => {
+  noteRoot.render(React.createElement(noteEntry.component, { sessionId: 'session-note-d', t: (key) => key }));
+});
+await tick(80);
+await React.act(async () => {
+  noteHost.querySelector('.dsc-notepad-body')?.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+});
+await tick(80);
+const noteDTextareas = [...noteHost.querySelectorAll('.dsc-notepad-text')];
+check(
+  'clicking blank space after a trailing image adds a paragraph to type in',
+  noteDTextareas.length === 2 && noteDTextareas[1].value === '' && document.activeElement === noteDTextareas[1],
+  JSON.stringify(noteDTextareas.map((node) => node.value)),
+);
+// Clicking blank space puts the caret at the end of the last text block.
+const noteArea = noteHost.querySelector('.dsc-notepad-text');
+await React.act(async () => {
+  noteArea?.blur();
+});
+await React.act(async () => {
+  noteHost.querySelector('.dsc-notepad-body')?.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+});
+const noteLastArea = [...noteHost.querySelectorAll('.dsc-notepad-text')].at(-1);
+check(
+  'clicking blank space focuses the last text block with the caret at its end',
+  document.activeElement === noteLastArea && noteLastArea?.selectionStart === noteLastArea?.value.length,
+  String(document.activeElement?.className ?? document.activeElement?.tagName),
+);
+// Up/Down at a block edge steps into the neighbouring text block (images skipped).
+noteStore['session-note-e'] = {
+  blocks: [
+    { id: 'e1', type: 'text', text: '第一段' },
+    { id: 'e2', type: 'image', dataUrl: 'data:image/png;base64,AA' },
+    { id: 'e3', type: 'text', text: '第二段\n第二行' },
+  ],
+  updatedAt: 1,
+};
+await React.act(async () => {
+  noteRoot.render(React.createElement(noteEntry.component, { sessionId: 'session-note-e', t: (key) => key }));
+});
+await tick(80);
+const noteEAreas = [...noteHost.querySelectorAll('.dsc-notepad-text')];
+await React.act(async () => {
+  noteEAreas[1].focus();
+  noteEAreas[1].setSelectionRange(0, 0);
+  noteEAreas[1].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowUp', code: 'ArrowUp', bubbles: true, cancelable: true }));
+});
+await tick(40);
+check(
+  'ArrowUp on the first line jumps to the previous text block (skipping the image)',
+  document.activeElement === noteEAreas[0] && noteEAreas[0].selectionStart === noteEAreas[0].value.length,
+  `${noteEAreas.indexOf(document.activeElement)} ${noteEAreas[0].selectionStart}/${noteEAreas[0].value.length}`,
+);
+await React.act(async () => {
+  noteEAreas[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', bubbles: true, cancelable: true }));
+});
+await tick(40);
+check(
+  'ArrowDown on the last line jumps to the next text block',
+  document.activeElement === noteEAreas[1] && noteEAreas[1].selectionStart === 0,
+  `${noteEAreas.indexOf(document.activeElement)} ${noteEAreas[1].selectionStart}`,
+);
+await React.act(async () => {
+  noteRoot.unmount();
+});
+noteHost.remove();
 
 /* ------------------------------------------------------------------ result ------------------ */
 

@@ -11,7 +11,8 @@ import { createClearRegistry, decideClear, membershipTransfer } from '../lib/cle
 import { displayRows, nextInBundle, partnerOf, partnerSessionOf, partnersOf, reorderBundle, replaceInBundle, rowAlias, withBundle, withoutBundle } from '../lib/bundle.js';
 import { attentionOrder, dismissNotice, nextNotice, noteFinished } from '../lib/notify.js';
 import { answerTextOf, buildBtwPrompt, childSessionDirNames, filterExistingChildren, mayRemoveChildDir, rosterFromDescendants, sessionsRootPath } from '../lib/btw.js';
-import { newId } from '../lib/model.js';
+import { newId, noteSchema } from '../lib/model.js';
+import { appendImages, imageCount, insertImagesAt, normalizeBlocks, removeImageBlock, setBlockText, textBlock } from '../lib/note.js';
 
 let passed = 0;
 const failures = [];
@@ -328,5 +329,30 @@ check('the directory of this child is removable', mayRemoveChildDir({ childId: '
 check('another child is not', mayRemoveChildDir({ childId: 'def', dir: '/s/--x--/session-def', modifiedAt: start + 10 }, 'abc', start) === false);
 check('an unrelated directory is not', mayRemoveChildDir({ childId: 'abc', dir: '/s/--x--/other', modifiedAt: start + 10 }, 'abc', start) === false);
 check('a directory older than the call is not', mayRemoveChildDir({ childId: 'abc', dir: '/s/--x--/session-abc', modifiedAt: start - 60_000 }, 'abc', start) === false);
+
+// --- Conversation notepad blocks ----------------------------------------------------------
+const blank = normalizeBlocks(null, 't0');
+check('an empty notepad starts with one text block', blank.length === 1 && blank[0].type === 'text' && blank[0].text === '' && blank[0].id === 't0');
+const split = insertImagesAt([textBlock('t1', '前文后文')], 't1', 2, [{ id: 'i1', dataUrl: 'data:image/png;base64,AA' }], 't2');
+check('an image pasted mid-text splits the paragraph around it', split.blocks.length === 3 && split.blocks[0].text === '前文' && split.blocks[1].type === 'image' && split.blocks[2].text === '后文' && split.blocks[2].id === 't2' && split.focusId === 't2', JSON.stringify(split.blocks));
+const splitAtEnd = insertImagesAt([textBlock('t1', '前文')], 't1', 2, [{ id: 'i2', dataUrl: 'data:image/png;base64,AA' }], 't3');
+check('an image at the end keeps the text and adds a text block after it', splitAtEnd.blocks.map((b) => b.type).join() === 'text,image,text' && splitAtEnd.blocks[0].text === '前文' && splitAtEnd.blocks[2].text === '', JSON.stringify(splitAtEnd.blocks));
+const splitEmpty = insertImagesAt([textBlock('t1', '')], 't1', 0, [{ id: 'i3', dataUrl: 'data:image/png;base64,AA' }], 't4');
+check('an image in an empty paragraph leaves a fresh text block below', splitEmpty.blocks.length === 2 && splitEmpty.blocks[0].type === 'image' && splitEmpty.blocks[1].type === 'text' && splitEmpty.blocks[1].id === 't4', JSON.stringify(splitEmpty.blocks));
+const appended = appendImages([textBlock('t5', '文字')], [{ id: 'i4', dataUrl: 'data:image/png;base64,AA' }], 't6');
+check('the add-image button appends an image before a fresh text block', appended.blocks.map((b) => b.type).join() === 'text,image,text' && appended.focusId === 't6', JSON.stringify(appended.blocks));
+const reused = appendImages([textBlock('t7', ''), { id: 'i5', type: 'image', dataUrl: 'data:image/png;base64,AA' }, textBlock('t8', '')], [{ id: 'i6', dataUrl: 'data:image/png;base64,AA' }], 't9');
+check('an empty trailing paragraph is reused instead of stacking blank blocks', reused.blocks.map((b) => b.type).join() === 'text,image,image,text' && reused.blocks[3].id === 't9', JSON.stringify(reused.blocks.map((b) => b.type)));
+const removed = removeImageBlock([textBlock('t1', 'a'), { id: 'i7', type: 'image', dataUrl: 'data:image/png;base64,AA' }], 'i7', 't2');
+check('removing an image leaves the text alone', removed.length === 1 && removed[0].id === 't1');
+const removedOnly = removeImageBlock([{ id: 'i8', type: 'image', dataUrl: 'data:image/png;base64,AA' }], 'i8', 't3');
+check('a notepad never loses its text block', removedOnly.length === 1 && removedOnly[0].type === 'text' && removedOnly[0].id === 't3');
+check('image count only counts images', imageCount([textBlock('t1', ''), { id: 'i9', type: 'image', dataUrl: 'data:image/png;base64,AA' }]) === 1);
+check('text edits only touch the chosen block', setBlockText([textBlock('t1', 'a'), textBlock('t2', 'b')], 't2', 'c').map((b) => b.text).join() === 'a,c');
+const validNote = noteSchema.parse({ blocks: [{ id: 'b1', type: 'text', text: 'hi' }, { id: 'b2', type: 'image', dataUrl: 'data:image/png;base64,AA' }] });
+check('a mixed note passes the schema', validNote.blocks.length === 2);
+check('a text block without text is refused', noteSchema.safeParse({ blocks: [{ id: 'b1', type: 'text' }] }).success === false);
+check('an unknown block type is refused', noteSchema.safeParse({ blocks: [{ id: 'b1', type: 'video' }] }).success === false);
+check('a note over the block limit is refused', noteSchema.safeParse({ blocks: Array.from({ length: 201 }, (_, i) => ({ id: `b${i}`, type: 'text', text: '' })) }).success === false);
 
 console.log(`PASS: ${passed} store checks passed`);

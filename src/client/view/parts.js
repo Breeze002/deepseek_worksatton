@@ -58,7 +58,7 @@ function Icon({ name, size = 16 }) {
 
 /** One member row, shared by the board list and the sidebar focus list. */
 
-function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, onRemove, onMove, canUp, canDown, dragIndex, onRename, displayAlias, bundled, pending, onBundle, onUnbundle, onBundleBlank, onBundleOrder, onCopyId }) {
+function MemberRow({ t, member, busy, active, hint, status, onSelect, onRemove, onMove, canUp, canDown, dragIndex, onRename, displayAlias, bundled, pending, onBundle, onUnbundle, onBundleBlank, onBundleOrder, onCopyId }) {
   const [copied, setCopied] = React.useState(false);
   const moveKeyDown = (event) => {
     if (onMove === undefined || event.ctrlKey !== true) return;
@@ -193,13 +193,6 @@ function MemberRow({ t, member, busy, active, hint, status, onSelect, onOpen, on
               onRename(member, name);
             },
           }, h(Icon, { name: 'edit' }))
-        : null,
-      onOpen
-        ? h(
-            'button',
-            { type: 'button', className: 'dsc-icon-btn', title: t('openSession'), disabled: busy, onClick: () => onOpen(member) },
-            h(Icon, { name: 'open' }),
-          )
         : null,
       onRemove
         ? h(

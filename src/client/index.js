@@ -28,6 +28,21 @@ const zh = {
   newSessionHint: '选一个工作区，并为新会话起个名字',
   newSessionTitle: '新建成员会话',
   noMembers: '还没有成员',
+  noteTitle: '记事板',
+  noteAddImage: '添加图片',
+  notePasteImage: '粘贴图片',
+  notePasteUnsupported: '当前浏览器不支持读取剪贴板',
+  noteNoImageInClipboard: '剪贴板里没有图片',
+  noteRemoveImage: '删除图片',
+  notePlaceholder: '记点什么… 可直接粘贴或拖入图片',
+  noteLoading: '加载中…',
+  noteSaving: '保存中…',
+  noteSaved: '已保存',
+  noteSaveFailed: '保存失败',
+  noteLoadFailed: '加载记事板失败',
+  noteImageTooBig: '图片太大了，换一张小一点的',
+  noteImageLimit: '一个记事板最多 12 张图片',
+  noteImageFailed: '图片读不出来',
   noWorkspace: '没有可用工作区',
   pickWorkspace: '选择工作区',
   unnamed: '未命名',
@@ -123,6 +138,21 @@ const en = {
   newSessionHint: 'Pick a workspace and name the new session',
   newSessionTitle: 'New member session',
   noMembers: 'No members yet',
+  noteTitle: 'Notepad',
+  noteAddImage: 'Add image',
+  notePasteImage: 'Paste image',
+  notePasteUnsupported: 'This browser cannot read the clipboard',
+  noteNoImageInClipboard: 'No image in the clipboard',
+  noteRemoveImage: 'Remove image',
+  notePlaceholder: 'Write something… paste or drop an image',
+  noteLoading: 'Loading…',
+  noteSaving: 'Saving…',
+  noteSaved: 'Saved',
+  noteSaveFailed: 'Save failed',
+  noteLoadFailed: 'Could not load the notepad',
+  noteImageTooBig: 'That image is too large',
+  noteImageLimit: 'At most 12 images per notepad',
+  noteImageFailed: 'Could not read that image',
   noWorkspace: 'No workspace available',
   pickWorkspace: 'Pick a workspace',
   unnamed: 'Untitled',
@@ -211,7 +241,7 @@ const en = {
 };
 
 
-import { CARD_CSS, NOTICE_CSS } from './styles.js';
+import { CARD_CSS, NOTE_CSS, NOTICE_CSS } from './styles.js';
 import { NS, PANEL_ID } from './constants.js';
 import { Board } from './view/board.js';
 import { SidebarEntry } from './view/entry.js';
@@ -220,8 +250,9 @@ import { PanelBoundary, createPublisher, setReportDiagnostic } from './diagnosti
 // Re-exported so a test binds to the marker slot instead of hard-coding a second copy of the name;
 // the previous copy (`contextMenu.content`) is exactly what made this invisible.
 export { MARKER_SLOT } from './diagnostics.js';
-import { activeGroupHasSession, Controller, currentSessionIdOf, describeFollow, rememberMember, memberStatus, sessionStatusOf, noticeFor, orderedNotices, setNoticeMode, setNoticeSelected, noticeMuted, unmuteNotice, markNoticeRead, setRunSource, setJobCounts, jobCountOf, activeSubagentCount, pushNotice, dismissNoticeFor, nextNoticeOf, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
+import { activeGroupHasSession, requestNoteFocus, Controller, currentSessionIdOf, describeFollow, rememberMember, memberStatus, sessionStatusOf, noticeFor, orderedNotices, setNoticeMode, setNoticeSelected, noticeMuted, unmuteNotice, markNoticeRead, setRunSource, setJobCounts, jobCountOf, activeSubagentCount, pushNotice, dismissNoticeFor, nextNoticeOf, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
 import { createKeyboardLayer } from './keyboard.js';
+import { NoteTab } from './view/note-panel.js';
 import { BtwOverlay } from './btw.js';
 import { createReadingMemory } from './reading.js';
 import { createGroupChat } from './chat.js';
@@ -251,6 +282,12 @@ export async function apply(ctx) {
     document.head.appendChild(style);
     return () => style.remove();
   }, 'session-cards: notice styles');
+  ctx.effect(() => {
+    const style = document.createElement('style');
+    style.textContent = NOTE_CSS;
+    document.head.appendChild(style);
+    return () => style.remove();
+  }, 'session-cards: notepad styles');
 
   const t = ctx.locale.bind(NS);
 
@@ -282,6 +319,32 @@ export async function apply(ctx) {
       SidebarEntry,
     ),
   );
+
+  // The per-conversation notepad: a tab type in the shell's right sidebar, opened with Alt+O.
+  const NOTE_TAB_ID = `${PANEL_ID}-note`;
+  const NOTE_TAB_KIND = 'sessionNote';
+  ctx.slots.inject('sidebar.right.pane.tab', () =>
+    ctx.slots.register(
+      { name: 'sidebar.right.pane.tab', key: NOTE_TAB_ID, locale: NS },
+      NoteTab,
+    ),
+  );
+  ctx.slots.inject('sidebar.right.pane.tab.title', () =>
+    ctx.slots.register(
+      { name: 'sidebar.right.pane.tab.title', key: NOTE_TAB_ID, locale: NS },
+      () => h('span', null, t('noteTitle')),
+    ),
+  );
+  ctx.inject(['sidebarRight', 'sidebarRightTabs'], (noteCtx) => {
+    const tabs = noteCtx.get('sidebarRightTabs');
+    if (tabs?.register === undefined) return undefined;
+    return tabs.register({
+      id: NOTE_TAB_ID,
+      kind: NOTE_TAB_KIND,
+      priority: 'builtin',
+      title: () => t('noteTitle'),
+    });
+  });
 
   // Finished-conversation notices: bottom-left, over whatever panel is showing. The opener lives
   // inside the wiring try-block below, so the slot calls it through this stable forwarding cell.
@@ -919,12 +982,56 @@ export async function apply(ctx) {
     setFocus({ on: false });
     ctx.get('layout')?.selectPanel(PANEL_ID);
   };
+  // Alt+O must never toggle twice for one press (key repeat, or a second keyboard layer): the
+  // notepad would open and close in the same instant, looking like the caret bounced back.
+  let lastNoteToggle = 0;
   // The focus-mode actions are the only part of the wiring the keyboard layer and the views call
   // back into; they are installed here so nothing else has to know about ctx.
   setNavActions({
     enterFocus: enterFocusImpl,
     exitFocus: exitFocusImpl,
     openMember,
+    toggleNote: () => {
+      try {
+        const now = Date.now();
+        if (now - lastNoteToggle < 350) return;
+        lastNoteToggle = now;
+        const sidebarRight = ctx.get('sidebarRight');
+        const sessionId = getCurrentShellSessionId();
+        const tabs = sidebarRight?.tabsIn?.(sessionId) ?? [];
+        const open = tabs.find((tab) => tab?.kind === NOTE_TAB_KIND);
+        if (open !== undefined) {
+          sidebarRight.closeIn?.(sessionId, open.id);
+          pullFocusToComposer(undefined, true);
+          return;
+        }
+        requestNoteFocus();
+        sidebarRight?.openTab?.(NOTE_TAB_KIND);
+        // The shell sometimes hands the focus back to the composer while it reveals the right
+        // sidebar, which read as the caret flashing in the notepad and jumping back. Re-take it
+        // for a moment unless the reader has moved to some other control on purpose.
+        for (const delay of [120, 350, 600]) {
+          window.setTimeout(() => {
+            const note = document.querySelector('.dsc-notepad');
+            if (note === null) return;
+            const active = document.activeElement;
+            const inNote = active instanceof HTMLElement && note.contains(active);
+            if (inNote) return;
+            const free = active === null || active === document.body
+              || (active instanceof HTMLElement && active.hasAttribute('data-composer-input'));
+            if (free !== true) return;
+            const areas = [...note.querySelectorAll('.dsc-notepad-text')];
+            const target = areas[areas.length - 1];
+            if (target === undefined) return;
+            target.focus();
+            const end = target.value.length;
+            target.setSelectionRange(end, end);
+          }, delay);
+        }
+      } catch {
+        /* no conversation on screen: there is no right sidebar to open the notepad in */
+      }
+    },
     jumpNotice: () => {
       const notice = nextNoticeOf();
       if (notice !== null) openFromNotice(notice);

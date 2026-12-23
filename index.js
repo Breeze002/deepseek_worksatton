@@ -20,7 +20,7 @@ import { answerTextOf, buildBtwPrompt, buildMergeText, filterExistingChildren, r
 import { createArchivedReader, withoutArchived } from './lib/archived.js';
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { commandSchema, newId, uiStatePatchSchema, uiStateSchema } from './lib/model.js';
+import { commandSchema, newId, noteSchema, uiStatePatchSchema, uiStateSchema } from './lib/model.js';
 import { remoteInfo } from './lib/rpc.js';
 import { CardStore } from './lib/store.js';
 
@@ -219,6 +219,9 @@ export default class SessionCardsService extends TypertRemoteService {
       // snapshot schema is strict — keeps working unchanged.
       const uiUnit = await openUnit('session_cards_ui');
       this._uiUnit = uiUnit;
+      // Per-conversation notepads live apart so a board reload or an older snapshot never drops them.
+      const notesUnit = await openUnit('session_cards_notes');
+      this._notesUnit = notesUnit;
       const readUi = async () => {
         try {
           return uiStateSchema.parse((await uiUnit.loadAll()).global ?? {});
@@ -255,6 +258,7 @@ export default class SessionCardsService extends TypertRemoteService {
           await this._store?.close();
           await unit.close();
           await uiUnit.close();
+          await notesUnit.close();
         },
         'session-cards: durable lifecycle',
       );
@@ -592,6 +596,49 @@ export default class SessionCardsService extends TypertRemoteService {
    * Only the identity is created: the Client adds it to the board and pairs it, so nothing opens here
    * (a Host-created blank Session opened by id lands on the shell's draft page).
    */
+  /** Read one conversation's notepad; `{ note: null }` when nothing has been written yet. */
+  async noteGet(request, signal) {
+    this._owner();
+    signal?.throwIfAborted?.();
+    const sessionId = String(request?.sessionId ?? '');
+    if (sessionId.length === 0) return { note: null };
+    const all = await this._readNotes();
+    const note = all[sessionId];
+    if (note === null || note === undefined) return { note: null };
+    return { note: { blocks: note.blocks ?? [], updatedAt: note.updatedAt } };
+  }
+
+  /** Replace one conversation's notepad. Images are data URLs, already shrunk by the Client. */
+  async noteSave(request, signal) {
+    this._owner();
+    signal?.throwIfAborted?.();
+    const sessionId = String(request?.sessionId ?? '');
+    if (sessionId.length === 0) return { saved: false, updatedAt: 0, error: 'no-session' };
+    try {
+      const note = noteSchema.parse(request?.note ?? { blocks: [] });
+      const all = await this._readNotes();
+      const updatedAt = Date.now();
+      all[sessionId] = { blocks: note.blocks, updatedAt };
+      await this._writeNotes(all);
+      return { saved: true, updatedAt };
+    } catch (failure) {
+      return { saved: false, updatedAt: 0, error: String(failure?.message ?? failure).slice(0, 160) };
+    }
+  }
+
+  async _readNotes() {
+    const unit = this._notesUnit;
+    if (unit === undefined || unit === null) return {};
+    const loaded = (await unit.loadAll()).global;
+    return loaded !== null && typeof loaded === 'object' && loaded.constructor === Object ? loaded : {};
+  }
+
+  async _writeNotes(all) {
+    const unit = this._notesUnit;
+    if (unit === undefined || unit === null) throw new Error('notes storage is unavailable');
+    await unit.setGlobal(all);
+  }
+
   async bundleBlank(request, signal) {
     this._owner();
     const sessionId = String(request?.sessionId ?? '');

@@ -252,10 +252,6 @@ function MemberPanel() {
             rememberMember(group.id, target.id);
             openMember(target);
           },
-          onOpen: (target) => {
-            rememberMember(group.id, target.id);
-            openMember(target);
-          },
           onMove: (target, delta) => moveMember(target, delta),
           onRename: (target, alias) => renameMember(group.id, target.id, alias),
           onBundle: (target) => {

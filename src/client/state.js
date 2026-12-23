@@ -150,6 +150,20 @@ class Controller {
     return result.value;
   }
 
+  /** Read a conversation's notepad; null until something is written. */
+  async noteGet(sessionId) {
+    const result = await this.remote.noteGet({ sessionId }, this.disposal.signal);
+    if (!result.ok) throw result.error;
+    return result.value;
+  }
+
+  /** Replace a conversation's notepad (debounced by the panel). */
+  async noteSave(sessionId, note) {
+    const result = await this.remote.noteSave({ sessionId, note }, this.disposal.signal);
+    if (!result.ok) throw result.error;
+    return result.value;
+  }
+
   /** Archive the Session the finished `/clear` replaced. */
   async finishClear() {
     const result = await this.remote.finishClear({}, this.disposal.signal);
@@ -736,6 +750,7 @@ let navActions = {
   renameMember: () => {},
   jumpNotice: () => {},
   chooseNotice: () => {},
+  toggleNote: () => {},
 };
 export const setNavActions = (actions) => {
   navActions = actions;
@@ -745,6 +760,15 @@ export const exitFocus = () => navActions.exitFocus();
 export const openMember = (member) => navActions.openMember(member);
 export const jumpNotice = () => navActions.jumpNotice();
 export const chooseNotice = (index) => navActions.chooseNotice(index);
+export const toggleNote = () => navActions.toggleNote();
+// Set when Alt+O opens the notepad so the panel takes the caret once it has loaded.
+let noteFocusPending = false;
+export const requestNoteFocus = () => { noteFocusPending = true; };
+export const takeNoteFocus = () => {
+  const pending = noteFocusPending;
+  noteFocusPending = false;
+  return pending;
+};
 /**
  * The plugin's own view state: the order the reader put the groups in, and the member each group was
  * last switched to. Kept in memory and persisted through `navActions.persistUi` — the board snapshot

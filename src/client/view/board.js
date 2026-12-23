@@ -405,10 +405,6 @@ function Board({ ctx, slotProps }) {
                         // A click on a row is a request to see that conversation, not just to mark it.
                         openSession(target);
                       },
-                      onOpen: (target) => {
-                        markMemberSeen(target.id);
-                        openSession(target);
-                      },
                       onMove: (target, delta) => moveMember(target, delta),
                       onRename: (target, alias) => renameMember(group.id, target.id, alias),
                       canUp: index > 0,

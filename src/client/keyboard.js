@@ -1,5 +1,5 @@
 /** The window keyboard layer. */
-import { bundlesOf, focusState, getCurrentShellSessionId, noticeModeOf, setNoticeMode, setNoticeSelected, chooseNotice, getGroupChat, groupMembersOf, latestBoardState, memberOfSession, lastMemberOf, noteGroupSwitch, noteReadingGesture, orderedGroups, rememberMember, setActiveGroup, setFocus, exitFocus, enterFocus, openMember, popSessionHistory, stepMember } from './state.js';
+import { bundlesOf, focusState, getCurrentShellSessionId, noticeModeOf, setNoticeMode, setNoticeSelected, chooseNotice, toggleNote, getGroupChat, groupMembersOf, latestBoardState, memberOfSession, lastMemberOf, noteGroupSwitch, noteReadingGesture, orderedGroups, rememberMember, setActiveGroup, setFocus, exitFocus, enterFocus, openMember, popSessionHistory, stepMember } from './state.js';
 import { openBtw } from './btw.js';
 import { revealInScroller } from './view/parts.js';
 import { nextInBundle } from '../../lib/bundle.js';
@@ -164,6 +164,20 @@ export function createKeyboardLayer(ctx, deps) {
       setNoticeSelected(first.getAttribute('data-notice-session'));
       first.focus();
       publish('sessionCardsNotice=mode-on'.slice(0, 120));
+    };
+
+    /** Alt+O opens (or closes) the current conversation's notepad in the right sidebar. */
+    const onNotepadKey = (event) => {
+      if (event.code !== 'KeyO' || event.altKey !== true || event.ctrlKey === true || event.metaKey === true || event.shiftKey === true) return;
+      // Auto-repeat (Alt+O held a moment too long) must not toggle the notepad open and shut again.
+      if (event.repeat === true) {
+        event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      toggleNote();
+      publish('sessionCardsNote=toggle'.slice(0, 120));
     };
 
     const onGroupKey = (event) => {
@@ -358,6 +372,12 @@ export function createKeyboardLayer(ctx, deps) {
       // so every arrow used to look like an exit at the edge of the draft.
       if (plain && arrow && document.querySelector('[role="listbox"], [role="menu"]') !== null) {
         held('held-by-shell-popup');
+        return;
+      }
+      if (field !== null && field.closest('.dsc-notepad') !== null) {
+        // The notepad owns its arrows: at a block's edge they step to the neighbouring block, and
+        // scrolling the conversation instead would swallow the key before the textarea sees it.
+        held('held-by-notepad');
         return;
       }
       if (field !== null) {
@@ -959,6 +979,7 @@ export function createKeyboardLayer(ctx, deps) {
       target.addEventListener('keydown', onBtwKey, true);
       target.addEventListener('keydown', onGroupKey, true);
       target.addEventListener('keydown', onMemberKey, true);
+      target.addEventListener('keydown', onNotepadKey, true);
       target.addEventListener('keydown', onNoticeKey, true);
       target.addEventListener('keydown', onBundleKey, true);
       target.addEventListener('keydown', onQuestionKey, true);
@@ -973,6 +994,7 @@ export function createKeyboardLayer(ctx, deps) {
         target.removeEventListener('keydown', onBtwKey, true);
         target.removeEventListener('keydown', onGroupKey, true);
         target.removeEventListener('keydown', onMemberKey, true);
+        target.removeEventListener('keydown', onNotepadKey, true);
         target.removeEventListener('keydown', onNoticeKey, true);
         target.removeEventListener('keydown', onBundleKey, true);
         target.removeEventListener('keydown', onQuestionKey, true);

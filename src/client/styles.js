@@ -234,3 +234,24 @@ export const NOTICE_CSS = [
   '.dsc-notice-alias{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
   '.dsc-notice-group{font-size:11px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
 ].join('\n');
+
+
+// The conversation notepad (right sidebar tab). Its own prefix: `.dsc-note` is already the
+// muted paragraph style used inside the board's dialogs.
+export const NOTE_CSS = [
+  '.dsc-notepad{display:flex;flex-direction:column;height:100%;min-height:0;box-sizing:border-box;padding:12px 14px;gap:10px;color:var(--dsw-alias-label-primary,#0f1115);font-family:inherit;font-size:15px;line-height:1.7}',
+  '.dsc-notepad-head{display:flex;align-items:center;gap:8px;flex:none}',
+  '.dsc-notepad-head-title{font-weight:600;font-size:15px;color:var(--dsw-alias-label-primary,#0f1115)}',
+  '.dsc-notepad-status{font-size:11px;color:var(--dsw-alias-label-caption,GrayText)}',
+  '.dsc-notepad-btn{flex:none;border:.5px solid var(--dsw-alias-border-l3,LightGray);background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,#0f1115);border-radius:8px;padding:4px 9px;font:inherit;font-size:12px;line-height:1.4;cursor:pointer}',
+  '.dsc-notepad-btn:first-of-type{margin-left:auto}',
+  '.dsc-notepad-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}',
+  '.dsc-notepad-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;padding-right:2px}',
+  '.dsc-notepad-text{width:100%;box-sizing:border-box;resize:none;overflow:hidden;border:none;outline:none;background:transparent;color:var(--dsw-alias-label-primary,#0f1115);font:inherit;font-size:15px;line-height:1.7;padding:2px 0;min-height:26px;display:block}',
+  '.dsc-notepad-text::placeholder{color:var(--dsw-alias-label-secondary,#5b6470)}',
+  '.dsc-notepad-image{position:relative;border-radius:8px;overflow:hidden;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}',
+  '.dsc-notepad-image img{display:block;width:100%;height:auto;max-height:360px;object-fit:contain}',
+  '.dsc-notepad-image-remove{position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;cursor:pointer;font-size:13px;line-height:1}',
+  '.dsc-notepad-empty{padding:16px 4px;font-size:12px;color:var(--dsw-alias-label-caption,GrayText)}',
+  '.dsc-notepad-error{font-size:12px;color:var(--dsw-alias-label-danger,#c62828)}',
+].join('\n');

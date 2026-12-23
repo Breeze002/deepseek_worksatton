@@ -69,12 +69,41 @@ export const composerIn = (region) => {
  *
  * @returns which route was taken, for the markers: `already-left` means it was left alone.
  */
-export const focusComposer = () => {
+const composerNode = () => {
   const candidates = [...document.querySelectorAll('[data-composer-input]')]
     .filter((node) => node.closest('.dsc-member-panel') === null);
-  const composer = candidates.find((node) => node.getBoundingClientRect().width > 0) ?? candidates[0];
-  if (composer === undefined) return false;
+  return candidates.find((node) => node.getBoundingClientRect().width > 0) ?? candidates[0] ?? null;
+};
+
+/** Put the caret after the existing draft instead of at its start (the browser's default on focus). */
+const placeCaretAtEnd = (node) => {
+  if (node === null || node === undefined) return;
+  const tag = node.tagName;
+  if (tag === 'TEXTAREA' || tag === 'INPUT') {
+    try {
+      const end = node.value?.length ?? 0;
+      node.setSelectionRange(end, end);
+    } catch {
+      /* some input types do not expose a selection range */
+    }
+    return;
+  }
+  if (node.isContentEditable === true) {
+    const selection = window.getSelection();
+    if (selection === null) return;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+};
+
+export const focusComposer = (atEnd = false) => {
+  const composer = composerNode();
+  if (composer === null) return false;
   composer.focus({ preventScroll: true });
+  if (atEnd === true) placeCaretAtEnd(composer);
   return document.activeElement === composer;
 };
 
@@ -145,7 +174,7 @@ export { reportDiagnostic };
  * that was clicked. Retry across the shell's re-render, and drop a button focus this plugin caused
  * before trying.
  */
-export const pullFocusToComposer = (delays = [0, 200, 600]) => {
+export const pullFocusToComposer = (delays = [0, 200, 600], atEnd = false) => {
   for (const delay of delays) {
     window.setTimeout(() => {
       const active = document.activeElement;
@@ -154,7 +183,7 @@ export const pullFocusToComposer = (delays = [0, 200, 600]) => {
         && active.tagName === 'BUTTON'
         && active.closest('.dsc-root, .dsc-member-panel') !== null;
       if (ours === true) active.blur();
-      if (focusComposer() !== true) focusConversation();
+      if (focusComposer(atEnd) !== true) focusConversation();
     }, delay);
   }
 };
