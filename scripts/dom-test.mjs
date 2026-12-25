@@ -1302,6 +1302,61 @@ check(
   `scrollTop=${rebuilt.scrollTop}`,
 );
 
+// Loading older history prepends a message and the shell moves scrollTop to keep the visible
+// messages in place; that new top is the reader's place and must not be pulled back.
+document.dispatchEvent(new window.Event('wheel', { bubbles: true }));
+rebuilt.scrollTop = 900;
+rebuilt.dispatchEvent(new window.Event('scroll', { bubbles: true }));
+await tick(60);
+const beforePrependTop = rebuilt.scrollTop;
+const olderMessage = document.createElement('div');
+olderMessage.textContent = 'older history';
+rebuiltFlow.prepend(olderMessage);
+rebuilt.grow(2000);
+rebuilt.scrollTop = beforePrependTop + 2000;
+document.body.appendChild(document.createElement('div'));
+rebuilt.dispatchEvent(new window.Event('scroll', { bubbles: true }));
+await tick(90);
+check(
+  'loading older history keeps the anchored place instead of jumping to the old top',
+  rebuilt.scrollTop === beforePrependTop + 2000,
+  `scrollTop=${rebuilt.scrollTop} expected=${beforePrependTop + 2000}`,
+);
+
+// The shell's "back to bottom" button lives in the conversation but not in the scroller: pressing
+// it must count as the reader taking over, so the jump to the bottom is not held back.
+rebuiltFlow.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+rebuilt.grow(300); // output may arrive at the same moment
+rebuilt.scrollTop = rebuilt.scrollHeight - rebuilt.clientHeight;
+rebuilt.dispatchEvent(new window.Event('scroll', { bubbles: true }));
+await tick(60);
+check(
+  'back to bottom lands at the bottom instead of being held back',
+  rebuilt.scrollTop === rebuilt.scrollHeight - rebuilt.clientHeight,
+  `scrollTop=${rebuilt.scrollTop} floor=${rebuilt.scrollHeight - rebuilt.clientHeight}`,
+);
+
+// The shell's jump to the bottom may land over a second after the click: the click's intent
+// outlives the short gesture window and the eventual bottom is adopted, not pulled back.
+rebuilt.scrollTop = 1200;
+rebuilt.dispatchEvent(new window.Event('scroll', { bubbles: true }));
+await tick(300);
+const jumpButton = document.createElement('button');
+jumpButton.type = 'button';
+rebuilt.appendChild(jumpButton);
+jumpButton.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+await tick(900);
+rebuilt.grow(200);
+rebuilt.scrollTop = rebuilt.scrollHeight - rebuilt.clientHeight;
+document.body.appendChild(document.createElement('div'));
+await tick(90);
+check(
+  'a late back-to-bottom landing is adopted instead of being pulled back',
+  rebuilt.scrollTop === rebuilt.scrollHeight - rebuilt.clientHeight,
+  `scrollTop=${rebuilt.scrollTop} floor=${rebuilt.scrollHeight - rebuilt.clientHeight}`,
+);
+jumpButton.remove();
+
 // Scrolling gestures and the shell's follow-on-growth are verified in a real browser by
 // `npm run verify:visual` (see "reading memory: real scrolling in a real browser"): jsdom fires no
 // wheel and never grows a scroller, so driving them here only raced the observer.

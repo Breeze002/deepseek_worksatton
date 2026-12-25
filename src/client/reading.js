@@ -32,10 +32,17 @@ export function createReadingMemory(deps) {
   let remountUntil = 0; // while a rebuilt/returned conversation is being put back in place
   let lostScroller = false; // the chat view went away (Memory/Trajectory) and is expected back
   let userDriving = false; // a scroll gesture is in flight, so the reader owns the place
+  let clickDrivingUntil = 0; // a click in the conversation (e.g. back-to-bottom) owns the following scrolls
+  let wantsBottom = false; // a click started a jump to the bottom (it may land a moment later)
+  let wantsBottomTimer = 0;
   let userDrivingTimer = 0;
   let lastScrollHeight = 0;
+  let lastFlow = null; // the chat flow element we last saw
+  let lastFirstChild = null; // its first message: a new first child means older history was prepended
+  let adoptUntil = 0; // right after a prepend the shell's anchor scroll is adopted, never undone
   let lastState = ''; // so the diagnostic only reports when the recognition changes
   let lastGestureReport = 0;
+  const driving = () => userDriving === true || Date.now() < clickDrivingUntil;
 
   /**
    * The conversation's scroller, found from the header anchor this plugin places: the tallest
@@ -162,12 +169,51 @@ export function createReadingMemory(deps) {
     }, 0);
   };
 
+  /**
+   * Did the transcript's head change since last time? Loading older history prepends a message:
+   * the shell then anchors the same visible messages by moving scrollTop down. That new scrollTop
+   * is the reader's place — pulling it back to the old number would jump to older history.
+   */
+  const syncFlow = (node) => {
+    const flow = node.querySelector('[data-slot="conversation.chat.flow"]');
+    const first = flow === null ? null : flow.firstElementChild;
+    if (flow !== lastFlow) {
+      lastFlow = flow;
+      lastFirstChild = first;
+      return 'rebuilt';
+    }
+    if (first !== lastFirstChild) {
+      lastFirstChild = first;
+      adoptUntil = Date.now() + 600;
+      return 'prepend';
+    }
+    return 'same';
+  };
+
   /** Put the reader back where they were; a no-op unless that place is remembered. */
-  const hold = () => {
+  const hold = (source = 'call') => {
     const node = conversationScroller();
     if (node === null || current === null) return;
     const saved = memory.get(current);
     if (saved === undefined) return;
+    const kind = syncFlow(node);
+    if (kind === 'prepend' || Date.now() < adoptUntil || Date.now() < clickDrivingUntil) {
+      memory.set(current, node.scrollTop);
+      lastScrollHeight = node.scrollHeight;
+      return;
+    }
+    if (kind === 'rebuilt') return; // a remount restore puts the place back
+    if (wantsBottom === true) {
+      if (atBottom(node)) {
+        memory.delete(current);
+        pinned = null;
+        wantsBottom = false;
+      } else {
+        memory.set(current, node.scrollTop);
+      }
+      lastScrollHeight = node.scrollHeight;
+      return;
+    }
     if (Math.abs(node.scrollTop - saved) > 1) write(node, saved);
   };
 
@@ -175,13 +221,14 @@ export function createReadingMemory(deps) {
     if (frame !== 0) return;
     frame = window.requestAnimationFrame(() => {
       frame = 0;
-      hold();
+      hold('frame');
     });
   };
 
   const enter = (sessionId) => {
     const next = sessionId ?? null;
     if (next === current) return;
+    wantsBottom = false;
     remember(current, conversationScroller());
     current = next;
     scroller = null; // the shell may have rebuilt the conversation on the way in
@@ -208,28 +255,52 @@ export function createReadingMemory(deps) {
     // A freshly rebuilt / returned conversation fires a scroll event from its reset to 0 (possibly
     // late on a long history). That is not the reader's position: restore the remembered place
     // instead of recording the 0, unless the reader is already driving the view themselves.
-    if (Date.now() < remountUntil && userDriving !== true) {
+    if (Date.now() < remountUntil && driving() !== true) {
       hold();
+      return;
+    }
+    const prepended = syncFlow(node);
+    if (prepended === 'prepend' || Date.now() < adoptUntil) {
+      // Older history arrived and the shell moved scrollTop to keep the visible messages: adopt it.
+      if (current !== null) memory.set(current, node.scrollTop);
+      pinned = current;
+      lastScrollHeight = node.scrollHeight;
+      return;
+    }
+    if (wantsBottom === true) {
+      // A click asked for the bottom (the shell may land there a moment later): follow it there.
+      if (atBottom(node)) {
+        if (current !== null) memory.delete(current);
+        pinned = null;
+        wantsBottom = false;
+        report('bottom');
+      } else if (current !== null) {
+        memory.set(current, node.scrollTop);
+        pinned = current;
+      }
+      lastScrollHeight = node.scrollHeight;
       return;
     }
     const saved = current === null ? undefined : memory.get(current);
     const grew = node.scrollHeight > lastScrollHeight + GROWTH_PX;
     lastScrollHeight = node.scrollHeight;
-    if (userDriving && saved !== undefined) {
+    if (driving() && saved !== undefined) {
       // The shell scrolls only because output arrived, so a downward jump that follows growth is its
       // follow and gets undone; anything else within the gesture window is the reader's own and the
       // pin moves with them. The bottom always hands control back.
       // Synchronous and reliable: the shell scrolls only after output made the content taller, while
       // the reader's own scrolling cannot change scrollHeight at all.
-      const followsGrowth = grew && node.scrollTop - saved > 40;
-      if (atBottom(node) && followsGrowth === false) {
+      // Reaching the bottom is always the reader's call (the back-to-bottom button scrolls there
+      // while output may also have just grown): hand control back instead of holding the old place.
+      if (atBottom(node)) {
         memory.delete(current);
         pinned = null;
         report('bottom');
         return;
       }
+      const followsGrowth = grew && node.scrollTop - saved > 40;
       if (followsGrowth) {
-        hold();
+        hold('scroll-growth');
         return;
       }
       memory.set(current, node.scrollTop);
@@ -239,7 +310,7 @@ export function createReadingMemory(deps) {
     }
     if (pinned !== null && pinned === current) {
       // The shell scrolled to the newest output on its own; that must not win.
-      hold();
+      hold('scroll-pinned');
       return;
     }
     remember(current, node);
@@ -280,17 +351,37 @@ export function createReadingMemory(deps) {
     }
   };
 
-  const observer = typeof MutationObserver === 'function' ? new MutationObserver(hold) : null;
+  const observer = typeof MutationObserver === 'function' ? new MutationObserver(() => hold('observer')) : null;
   observer?.observe(document.body, { childList: true, subtree: true, characterData: true });
   document.addEventListener('scroll', onScroll, true);
+  const onWheelDirection = (event) => {
+    if (event.deltaY < 0 && wantsBottom === true) wantsBottom = false;
+  };
+  document.addEventListener('wheel', onWheelDirection, { passive: true, capture: true });
   document.addEventListener('wheel', onUserScroll, { passive: true, capture: true });
   document.addEventListener('touchmove', onUserScroll, { passive: true, capture: true });
   document.addEventListener('input', onInput, true);
   document.addEventListener('keydown', onKeyDown, true);
   setReadingGesture(onUserScroll); // the keyboard layer reports real scroll gestures
   const onPointerDown = (event) => {
-    if (event.target !== conversationScroller()) return;
-    onUserScroll();
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest('.dsc-member-panel, .dsc-root') !== null) return;
+    const node = conversationScroller();
+    if (node === null) return;
+    // Any click in the conversation (the "back to bottom" button included) is the reader taking
+    // over, not only a click on the scroller itself; otherwise that button's scroll was held back.
+    if (target === node || node.contains(target) || target.closest('[data-slot="main.conversation"]') !== null) {
+      // A click can start a smooth scroll (the shell's back-to-bottom button does): own the scrolls
+      // that follow it rather than letting the remembered place pull the view back.
+      clickDrivingUntil = Date.now() + 800;
+      if (target.closest('button, a, [role="button"]') !== null) {
+        wantsBottom = true;
+        window.clearTimeout(wantsBottomTimer);
+        wantsBottomTimer = window.setTimeout(() => { wantsBottom = false; }, 4000);
+      }
+      onUserScroll();
+    }
   };
   document.addEventListener('pointerdown', onPointerDown, true);
   const unsubscribe = deps.subscribeCurrentSession(() => enter(deps.currentSessionId()));
@@ -299,12 +390,14 @@ export function createReadingMemory(deps) {
   return () => {
     observer?.disconnect();
     document.removeEventListener('scroll', onScroll, true);
+    document.removeEventListener('wheel', onWheelDirection, true);
     document.removeEventListener('wheel', onUserScroll, true);
     document.removeEventListener('touchmove', onUserScroll, true);
     document.removeEventListener('input', onInput, true);
     document.removeEventListener('keydown', onKeyDown, true);
     document.removeEventListener('pointerdown', onPointerDown, true);
     window.clearTimeout(userDrivingTimer);
+    window.clearTimeout(wantsBottomTimer);
     unsubscribe();
     if (frame !== 0) window.cancelAnimationFrame(frame);
   };
