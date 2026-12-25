@@ -159,6 +159,15 @@ function MemberPanel() {
     }
   };
 
+  const openNotice = (notice, consume) => {
+    const found = memberOfSession(state, notice?.sessionId);
+    if (found !== null && found !== undefined) openMember(found.member);
+    if (consume === true && typeof notice?.sessionId === 'string') {
+      dismissNoticeFor(notice.sessionId);
+      muteNotice(notice.sessionId, notice.phase ?? 'running');
+    }
+  };
+
   const moveBundleRow = (index, delta) => {
     setBundleOrder((current) => {
       if (current === null) return current;
@@ -330,14 +339,12 @@ function MemberPanel() {
       h(NoticeItems, {
         t,
         onOpen: (notice) => {
-          const found = memberOfSession(state, notice?.sessionId);
-          if (found !== null && found !== undefined) openMember(found.member);
-          // A click on the notice is the reader acting on it: it ends. Alt+I / Alt+digit keeps it
-          // (that jump is just navigation), and switching in by any other route keeps it too.
-          if (typeof notice?.sessionId === 'string') {
-            dismissNoticeFor(notice.sessionId);
-            muteNotice(notice.sessionId, notice.phase ?? 'running');
-          }
+          // A click on the notice is the reader acting on it: it ends.
+          openNotice(notice, true);
+        },
+        onKeyOpen: (notice) => {
+          // Enter/Space (and Alt+digit) is navigation: the notice stays where it is.
+          openNotice(notice, false);
         },
       }),
     ),

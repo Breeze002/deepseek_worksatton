@@ -166,6 +166,23 @@ export function createKeyboardLayer(ctx, deps) {
       publish('sessionCardsNotice=mode-on'.slice(0, 120));
     };
 
+    /** In message mode Alt+Up/Down walk the notices (wrapping), like the arrows on a focused row. */
+    const stepNotice = (delta) => {
+      const rows = [...document.querySelectorAll('.dsc-notice')];
+      if (rows.length === 0) return;
+      const current = document.querySelector('.dsc-notice.is-selected')
+        ?? document.activeElement?.closest?.('.dsc-notice')
+        ?? null;
+      const from = current === null ? -1 : rows.indexOf(current);
+      const index = from < 0
+        ? (delta > 0 ? 0 : rows.length - 1)
+        : (from + delta + rows.length) % rows.length;
+      const next = rows[index] ?? rows[0];
+      if (next === undefined) return;
+      setNoticeSelected(next.getAttribute('data-notice-session'));
+      next.focus();
+    };
+
     /** Alt+O opens (or closes) the current conversation's notepad in the right sidebar. */
     const onNotepadKey = (event) => {
       if (event.code !== 'KeyO' || event.altKey !== true || event.ctrlKey === true || event.metaKey === true || event.shiftKey === true) return;
@@ -204,6 +221,12 @@ export function createKeyboardLayer(ctx, deps) {
           event.stopPropagation();
           if (index === 0) setNoticeMode(false);
           else chooseNotice(index);
+          return;
+        }
+        if (combo === 'prev' || combo === 'next') {
+          event.preventDefault();
+          event.stopPropagation();
+          stepNotice(combo === 'prev' ? -1 : 1);
           return;
         }
         if (combo === 'back') {

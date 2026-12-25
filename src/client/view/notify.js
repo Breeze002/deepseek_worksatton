@@ -10,7 +10,7 @@ const h = React.createElement;
 const labelOf = (t, phase) => (phase === 'running' ? t('noticeRunning') : phase === 'waiting' ? t('noticeWaiting') : t('noticeDone'));
 
 /** The notice rows themselves; used by the floating stack and the member cover's status half. */
-export function NoticeItems({ t, onOpen }) {
+export function NoticeItems({ t, onOpen, onKeyOpen }) {
   const notices = useOrderedNotices();
   const mode = useNoticeMode();
   const selected = useNoticeSelected();
@@ -49,7 +49,9 @@ export function NoticeItems({ t, onOpen }) {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           event.stopPropagation();
-          onOpen?.(notice);
+          // Keyboard activation is navigation, like Alt+digit: it keeps the notice. Only a click
+          // consumes it (the cover passes a consuming onOpen and a non-consuming onKeyOpen).
+          (onKeyOpen ?? onOpen)?.(notice);
           return;
         }
         move(event);

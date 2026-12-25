@@ -184,7 +184,7 @@ const en = {
   noticeWaiting: 'Waiting for you',
   noticeUnknown: 'Session',
   noticeJumpHint: 'Alt+I to enter · ←/→ to move · Enter to open',
-  noticeModeHint: 'Alt+digit to pick a message',
+  noticeModeHint: 'Alt+digit to pick a message · Alt+↑↓ to move · Enter opens',
   bundlePickCancel: 'Cancel bundling',
   unbundle: 'Unbundle',
   renamePrompt: 'New name for this member',

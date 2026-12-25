@@ -817,6 +817,51 @@ check(
   JSON.stringify(noticeRowIds()),
 );
 
+// Alt+Up/Down inside message mode walks the notices (and wraps), without leaving the mode.
+key(document.body, { key: 'i', code: 'KeyI', altKey: true });
+await tick(40);
+const modeIds = [...document.querySelectorAll('.dsc-notice')].map((node) => node.getAttribute('data-notice-session'));
+key(document.body, { key: 'ArrowDown', code: 'ArrowDown', altKey: true });
+await tick(40);
+check(
+  'Alt+Down in message mode moves to the next notice',
+  modeIds.length >= 2
+    && document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === modeIds[1]
+    && document.activeElement?.classList.contains('dsc-notice') === true,
+  `${document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session')} of ${JSON.stringify(modeIds)}`,
+);
+key(document.body, { key: 'ArrowUp', code: 'ArrowUp', altKey: true });
+await tick(40);
+check(
+  'Alt+Up moves back to the previous notice',
+  document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === modeIds[0],
+  String(document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session')),
+);
+key(document.body, { key: 'ArrowUp', code: 'ArrowUp', altKey: true });
+await tick(40);
+check(
+  'Alt+Up at the first notice wraps to the last',
+  document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === modeIds[modeIds.length - 1],
+  String(document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session')),
+);
+check('and message mode stays on', document.querySelectorAll('.dsc-notice-index').length === modeIds.length);
+// Enter on the highlighted notice enters that conversation and keeps the notice (like Alt+digit).
+const enterTarget = document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') ?? '';
+const openedBeforeEnter = opened.length;
+await React.act(async () => {
+  document.querySelector('.dsc-notice.is-selected')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+});
+await tick(120);
+check(
+  'Enter enters the highlighted notice without clearing it',
+  opened.length === openedBeforeEnter + 1 && opened.at(-1) === enterTarget
+    && document.querySelectorAll('.dsc-notice').length === modeIds.length,
+  `${JSON.stringify(opened.slice(-2))} notices=${document.querySelectorAll('.dsc-notice').length}/${modeIds.length}`,
+);
+check('and Enter keeps message mode on', document.querySelectorAll('.dsc-notice-index').length === modeIds.length);
+key(document.body, { key: 'i', code: 'KeyI', altKey: true });
+await tick(40);
+
 const storedNotices = JSON.parse(window.sessionStorage.getItem('dsc.notices.v1') ?? '[]');
 check(
   'the notice list is written to storage so a reload keeps it',
