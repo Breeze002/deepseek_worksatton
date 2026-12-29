@@ -2727,6 +2727,11 @@ check(
 setJobRows({});
 extraRegion.remove();
 
+check(
+  'notepad text blocks keep their grown height (no flex shrink) so the body can scroll',
+  [...document.head.querySelectorAll('style')].some((node) => (node.textContent ?? '').includes('.dsc-notepad-text{flex:none;')),
+  'no .dsc-notepad-text{flex:none} rule',
+);
 console.log('notepad: Alt+O opens and closes the right-sidebar tab');
 const draftComposer = document.createElement('textarea');
 draftComposer.setAttribute('data-composer-input', '');
