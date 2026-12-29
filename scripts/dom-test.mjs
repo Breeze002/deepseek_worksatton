@@ -821,27 +821,31 @@ check(
 key(document.body, { key: 'i', code: 'KeyI', altKey: true });
 await tick(40);
 const modeIds = [...document.querySelectorAll('.dsc-notice')].map((node) => node.getAttribute('data-notice-session'));
+const openedBeforeDown = opened.length;
 key(document.body, { key: 'ArrowDown', code: 'ArrowDown', altKey: true });
-await tick(40);
+await tick(60);
 check(
-  'Alt+Down in message mode moves to the next notice',
+  'Alt+Down in message mode moves to the next notice and opens it',
   modeIds.length >= 2
     && document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === modeIds[1]
-    && document.activeElement?.classList.contains('dsc-notice') === true,
-  `${document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session')} of ${JSON.stringify(modeIds)}`,
+    && opened.length === openedBeforeDown + 1 && opened.at(-1) === modeIds[1],
+  `${document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session')} opened=${JSON.stringify(opened.slice(-2))}`,
+);
+const openedBeforeUp = opened.length;
+key(document.body, { key: 'ArrowUp', code: 'ArrowUp', altKey: true });
+await tick(60);
+check(
+  'Alt+Up moves back to the previous notice and opens it',
+  document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === modeIds[0]
+    && opened.length === openedBeforeUp + 1 && opened.at(-1) === modeIds[0],
+  `${document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session')} opened=${JSON.stringify(opened.slice(-2))}`,
 );
 key(document.body, { key: 'ArrowUp', code: 'ArrowUp', altKey: true });
-await tick(40);
+await tick(60);
 check(
-  'Alt+Up moves back to the previous notice',
-  document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === modeIds[0],
-  String(document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session')),
-);
-key(document.body, { key: 'ArrowUp', code: 'ArrowUp', altKey: true });
-await tick(40);
-check(
-  'Alt+Up at the first notice wraps to the last',
-  document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === modeIds[modeIds.length - 1],
+  'Alt+Up at the first notice wraps to the last and opens it',
+  document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session') === modeIds[modeIds.length - 1]
+    && opened.at(-1) === modeIds[modeIds.length - 1],
   String(document.querySelector('.dsc-notice.is-selected')?.getAttribute('data-notice-session')),
 );
 check('and message mode stays on', document.querySelectorAll('.dsc-notice-index').length === modeIds.length);
@@ -2939,6 +2943,40 @@ await React.act(async () => {
   noteRoot.unmount();
 });
 noteHost.remove();
+
+console.log('wheel: the member cover scrolls its own lists, not the sidebar behind it');
+const wheelPanel = document.createElement('div');
+wheelPanel.className = 'dsc-member-panel';
+const wheelHead = document.createElement('div');
+const wheelList = document.createElement('div');
+wheelList.className = 'dsc-mp-list';
+const wheelRow = document.createElement('div');
+wheelList.appendChild(wheelRow);
+wheelPanel.appendChild(wheelHead);
+wheelPanel.appendChild(wheelList);
+document.body.appendChild(wheelPanel);
+let wheelBubbled = 0;
+const wheelBubbleListener = () => { wheelBubbled += 1; };
+document.addEventListener('wheel', wheelBubbleListener);
+const wheelOn = (target) => {
+  const event = new window.Event('wheel', { bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+const listWheelPrevented = wheelOn(wheelRow);
+check(
+  'a wheel over a member/notice list is left to the browser to scroll',
+  listWheelPrevented === false && wheelBubbled === 0,
+  `prevented=${listWheelPrevented} bubbled=${wheelBubbled}`,
+);
+const headWheelPrevented = wheelOn(wheelHead);
+check(
+  'a wheel over the panel chrome is swallowed instead of scrolling the sidebar',
+  headWheelPrevented === true && wheelBubbled === 0,
+  `prevented=${headWheelPrevented} bubbled=${wheelBubbled}`,
+);
+document.removeEventListener('wheel', wheelBubbleListener);
+wheelPanel.remove();
 
 /* ------------------------------------------------------------------ result ------------------ */
 

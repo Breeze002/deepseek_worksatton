@@ -181,6 +181,9 @@ export function createKeyboardLayer(ctx, deps) {
       if (next === undefined) return;
       setNoticeSelected(next.getAttribute('data-notice-session'));
       next.focus();
+      // Alt+Up/Down switches straight to that conversation (no Enter needed); like Alt+digit it
+      // keeps the notice and message mode.
+      chooseNotice(index + 1);
     };
 
     /** Alt+O opens (or closes) the current conversation's notepad in the right sidebar. */

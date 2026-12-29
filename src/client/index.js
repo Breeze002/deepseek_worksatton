@@ -184,7 +184,7 @@ const en = {
   noticeWaiting: 'Waiting for you',
   noticeUnknown: 'Session',
   noticeJumpHint: 'Alt+I to enter · ←/→ to move · Enter to open',
-  noticeModeHint: 'Alt+digit to pick a message · Alt+↑↓ to move · Enter opens',
+  noticeModeHint: 'Alt+digit to pick a message · Alt+↑↓ switches directly · Enter opens',
   bundlePickCancel: 'Cancel bundling',
   unbundle: 'Unbundle',
   renamePrompt: 'New name for this member',
@@ -253,6 +253,7 @@ export { MARKER_SLOT } from './diagnostics.js';
 import { activeGroupHasSession, requestNoteFocus, Controller, currentSessionIdOf, describeFollow, rememberMember, memberStatus, sessionStatusOf, noticeFor, orderedNotices, setNoticeMode, setNoticeSelected, noticeMuted, unmuteNotice, markNoticeRead, setRunSource, setJobCounts, jobCountOf, activeSubagentCount, pushNotice, dismissNoticeFor, nextNoticeOf, followProbe, newCommandId, setController, getController, groupOfSession, latestBoardState, memberOfSession, setGroupChat, setSessionIndex, adoptGroupOfSession, adoptUiState, setActiveGroup, setFocus, setFocusCtx, setNavActions, pushSessionHistory, getCurrentShellSessionId, setCurrentShellSessionId, subscribeCurrentSession, runtimeListeners } from './state.js';
 import { createKeyboardLayer } from './keyboard.js';
 import { NoteTab } from './view/note-panel.js';
+import { installSidebarWheel } from './sidebar-wheel.js';
 import { BtwOverlay } from './btw.js';
 import { createReadingMemory } from './reading.js';
 import { createGroupChat } from './chat.js';
@@ -290,6 +291,8 @@ export async function apply(ctx) {
   }, 'session-cards: notepad styles');
 
   const t = ctx.locale.bind(NS);
+
+  ctx.effect(() => installSidebarWheel(), 'session-cards: sidebar wheel');
 
   // Register the surfaces first: a Remote failure must not remove the sidebar entry.
   ctx.slots.inject('main', () =>

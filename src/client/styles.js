@@ -127,8 +127,8 @@ export const CSS = [
   '.dsc-mp-order{flex:none;border:0;background:transparent;color:var(--dsw-alias-label-caption,GrayText);font-size:9px;'
     + 'line-height:1;padding:3px 4px;border-radius:4px;cursor:pointer}',
   '.dsc-mp-order:hover{background:var(--dsw-alias-bg-hover,rgba(127,127,127,.14));color:var(--dsw-alias-label-primary,CanvasText)}',
-  '.dsc-mp-list{flex:3 1 0;min-height:0;overflow-y:auto;padding:4px 4px 8px}',
-  '.dsc-mp-notices{flex:7 1 0;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding:4px 4px 6px;'
+  '.dsc-mp-list{flex:3 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 4px 8px}',
+  '.dsc-mp-notices{flex:7 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:4px;padding:4px 4px 6px;'
     + 'border-top:1px solid var(--dsw-alias-border-secondary,rgba(127,127,127,.18))}',
   '.dsc-mp-notices-title{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;'
     + 'color:var(--dsw-alias-label-caption,GrayText);padding:4px 6px 2px}',
@@ -197,7 +197,7 @@ export const CSS = [
   '.dsc-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 8px 6px}',
   '.dsc-side-title{font-size:11.5px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--dsw-alias-label-caption,GrayText);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
   '.dsc-side-groups{display:flex;flex-wrap:wrap;gap:4px;padding:0 8px 6px}',
-  '.dsc-side-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px;padding:0 6px}',
+  '.dsc-side-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:1px;padding:0 6px}',
   '.dsc-side .dsc-row:hover,.dsc-side .dsc-row.is-active{background:var(--dsw-specific-sidebar-glass-hover,var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.14)))}',
   '.dsc-bundle-order{display:flex;flex-direction:column;gap:6px}',
   '.dsc-bundle-row{display:flex;align-items:center;gap:6px}',
