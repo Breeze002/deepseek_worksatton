@@ -12,6 +12,7 @@ import { displayRows, nextInBundle, partnerOf, partnerSessionOf, partnersOf, reo
 import { attentionOrder, dismissNotice, nextNotice, noteFinished } from '../lib/notify.js';
 import { answerTextOf, buildBtwPrompt, childSessionDirNames, filterExistingChildren, mayRemoveChildDir, rosterFromDescendants, sessionsRootPath } from '../lib/btw.js';
 import { newId, noteSchema } from '../lib/model.js';
+import { aliasForAdd, resolveGroup, resolveMember, resolveSessionRow, runGroupToolAction } from '../lib/group-tool.js';
 import { appendImages, imageCount, insertImagesAt, normalizeBlocks, removeImageBlock, setBlockText, textBlock } from '../lib/note.js';
 
 let passed = 0;
@@ -354,5 +355,88 @@ check('a mixed note passes the schema', validNote.blocks.length === 2);
 check('a text block without text is refused', noteSchema.safeParse({ blocks: [{ id: 'b1', type: 'text' }] }).success === false);
 check('an unknown block type is refused', noteSchema.safeParse({ blocks: [{ id: 'b1', type: 'video' }] }).success === false);
 check('a note over the block limit is refused', noteSchema.safeParse({ blocks: Array.from({ length: 201 }, (_, i) => ({ id: `b${i}`, type: 'text', text: '' })) }).success === false);
+
+// --- agent group tool name matching ---------------------------------------------------------
+const toolGroups = [
+  { id: 'g1', name: 'TPU 排查', members: [{ id: 'm1', sessionId: 's1', alias: 'alpha' }, { id: 'm2', sessionId: 's2', alias: 'beta' }] },
+  { id: 'g2', name: 'tpu 排查', members: [] },
+  { id: 'g3', name: '别的群', members: [] },
+  { id: 'g4', name: '已归档', archived: true, members: [] },
+];
+check('a group can be found by its id', resolveGroup(toolGroups, 'g3').id === 'g3');
+check('a group can be found by its exact name', resolveGroup([toolGroups[0]], 'TPU 排查').id === 'g1');
+check('a group name matches case-insensitively when no exact name hits', resolveGroup([toolGroups[0]], 'tpu 排查').id === 'g1');
+const ambiguousGroups = [{ id: 'ga', name: 'Alpha', members: [] }, { id: 'gb', name: 'alpha', members: [] }];
+const foldedHit = (() => { try { resolveGroup(ambiguousGroups, 'ALPHA'); return null; } catch (failure) { return failure.message; } })();
+check('case-insensitive duplicates are reported as ambiguous', foldedHit !== null && foldedHit.includes('ga') && foldedHit.includes('gb'), String(foldedHit));
+const archivedMiss = (() => { try { resolveGroup(toolGroups, '已归档'); return null; } catch (failure) { return failure.message; } })();
+check('archived groups are not reachable by name', archivedMiss !== null && archivedMiss.includes('找不到群'), String(archivedMiss));
+check('a member can be found by session id', resolveMember(toolGroups[0], 's2').id === 'm2');
+check('a member can be found by alias', resolveMember(toolGroups[0], 'alpha').id === 'm1');
+const memberMiss = (() => { try { resolveMember(toolGroups[0], 'nobody'); return null; } catch (failure) { return failure.message; } })();
+check('an unknown member is refused', memberMiss !== null && memberMiss.includes('没有叫'), String(memberMiss));
+const toolRows = [{ sessionId: 's-a' }, { sessionId: 's-b' }, { sessionId: 's-c' }];
+const toolTitles = new Map([['s-a', '熟悉 ELF'], ['s-b', '建模'], ['s-c', '建模']]);
+check('a session can be found by title', resolveSessionRow(toolRows, '熟悉 ELF', toolTitles).sessionId === 's-a');
+const dupSession = (() => { try { resolveSessionRow(toolRows, '建模', toolTitles); return null; } catch (failure) { return failure.message; } })();
+check('a duplicated session title asks for the id', dupSession !== null && dupSession.includes('s-b') && dupSession.includes('s-c'), String(dupSession));
+check('a default alias is the title', aliasForAdd(undefined, '熟悉 ELF', 'session-abcdef123') === '熟悉 ELF');
+check('a default alias falls back to the session id', aliasForAdd('  ', '', 'session-abcdef123') === 'member-abcdef12');
+const longAlias = (() => { try { aliasForAdd('x'.repeat(40), '', 'session-abcdef'); return null; } catch (failure) { return failure.message; } })();
+check('an over-long alias is refused', longAlias !== null && longAlias.includes('太长'), String(longAlias));
+
+// --- agent group tool end-to-end (pure runner over the real store) -------------------------
+let toolSaved = null;
+const toolStore = new CardStore({
+  load: async () => toolSaved,
+  save: async (state) => {
+    toolSaved = structuredClone(state);
+  },
+});
+await toolStore.initialize();
+await toolStore.execute({ commandId: newId(), action: 'createGroup', name: '工具群', goal: '', members: [made(4), made(5)] });
+const toolDeps = {
+  groups: () => toolStore.snapshot().groups ?? [],
+  newCommandId: newId,
+  execute: async (command) => {
+    if (command.action === 'addMember') {
+      return toolStore.execute({ ...command, member: { ...command.member, title: `t-${command.member.sessionId}`, cwd: '/tmp/tool' } });
+    }
+    return toolStore.execute(command);
+  },
+  listSessions: async () => [
+    { sessionId: 'session-6', title: '会话六' },
+    { sessionId: 'session-7', title: '重复标题' },
+    { sessionId: 'session-8', title: '重复标题' },
+    { sessionId: 'session-9', title: '子代理', origin: 'subagent' },
+  ],
+  titleOf: async (row) => row.title,
+};
+const added = await runGroupToolAction({ action: 'add_member', group: '工具群', session: '会话六' }, toolDeps);
+const toolGroup = () => toolStore.snapshot().groups.find((group) => group.name === '工具群');
+check('the group tool adds a session by its title', added.includes('会话六') && toolGroup().members.some((member) => member.sessionId === 'session-6' && member.alias === '会话六'), added);
+const renamed = await runGroupToolAction({ action: 'rename_member', group: '工具群', member: '会话六', alias: '小六' }, toolDeps);
+check('the group tool renames a member by its current alias', renamed.includes('小六') && toolGroup().members.some((member) => member.sessionId === 'session-6' && member.alias === '小六'), renamed);
+const already = await runGroupToolAction({ action: 'add_member', group: '工具群', session: 'session-6', alias: 'again' }, toolDeps).then(() => null, (failure) => failure);
+check('adding the same session twice is refused', already !== null && String(already.message).includes('已经是'), String(already?.message));
+const ambiguousAdd = await runGroupToolAction({ action: 'add_member', group: '工具群', session: '重复标题' }, toolDeps).then(() => null, (failure) => failure);
+check('an ambiguous session title asks for the id', ambiguousAdd !== null && String(ambiguousAdd.message).includes('session-7') && String(ambiguousAdd.message).includes('session-8'), String(ambiguousAdd?.message));
+const subagentAdd = await runGroupToolAction({ action: 'add_member', group: '工具群', session: 'session-9' }, toolDeps).then(() => null, (failure) => failure);
+check('a subagent session is not a valid target', subagentAdd !== null && String(subagentAdd.message).includes('找不到会话'), String(subagentAdd?.message));
+const badAction = await runGroupToolAction({ action: 'remove_member', group: '工具群' }, toolDeps).then(() => null, (failure) => failure);
+check('the group tool rejects unknown actions', badAction !== null && String(badAction.message).includes('未知 action'), String(badAction?.message));
+const listed = await runGroupToolAction({ action: 'list_groups' }, toolDeps);
+check('list_groups lists the active group with its members', listed.includes('工具群') && listed.includes('小六') && listed.includes('session-6'), listed.slice(0, 120));
+const listedOne = await runGroupToolAction({ action: 'list_groups', group: '工具群' }, toolDeps);
+check('list_groups can narrow to one group', listedOne.includes('工具群') && listedOne.includes('小六'), listedOne.slice(0, 80));
+const listedMissing = await runGroupToolAction({ action: 'list_groups', group: '不存在的群' }, toolDeps).then(() => null, (failure) => failure);
+check('list_groups reports an unknown group', listedMissing !== null && String(listedMissing.message).includes('找不到群'), String(listedMissing?.message));
+await toolStore.execute({ commandId: newId(), action: 'createGroup', name: '归档测试群', goal: '', members: [made(6)] });
+const archivedGroup = toolStore.snapshot().groups.find((group) => group.name === '归档测试群');
+await toolStore.execute({ commandId: newId(), action: 'archiveGroup', groupId: archivedGroup.id });
+const listedArchived = await runGroupToolAction({ action: 'list_groups' }, toolDeps);
+check('archived groups are left out of list_groups', listedArchived.includes('工具群') && listedArchived.includes('归档测试群') === false, listedArchived.slice(0, 80));
+const badAlias = await runGroupToolAction({ action: 'rename_member', group: '工具群', member: '小六', alias: '   ' }, toolDeps).then(() => null, (failure) => failure);
+check('renaming to a blank alias is refused', badAlias !== null && String(badAlias.message).includes('alias'), String(badAlias?.message));
 
 console.log(`PASS: ${passed} store checks passed`);

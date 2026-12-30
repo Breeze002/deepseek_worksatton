@@ -796,7 +796,7 @@ export async function apply(ctx) {
 
   const checkClearedSession = async () => {
     const at = Date.now();
-    if (at - clearedCheckAt < 400) return;
+    if (at - clearedCheckAt < 2000) return;
     clearedCheckAt = at;
     const controller = getController();
     if (controller === null || controller === undefined) return;

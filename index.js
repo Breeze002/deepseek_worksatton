@@ -23,6 +23,7 @@ import { join } from 'node:path';
 import { commandSchema, newId, noteSchema, uiStatePatchSchema, uiStateSchema } from './lib/model.js';
 import { remoteInfo } from './lib/rpc.js';
 import { CardStore } from './lib/store.js';
+import { runGroupToolAction } from './lib/group-tool.js';
 
 /** How long a `watch` call parks before answering with the unchanged revision. */
 const WATCH_HEARTBEAT_MS = 20_000;
@@ -145,6 +146,86 @@ export default class SessionCardsService extends TypertRemoteService {
     return null;
   }
 
+  /** The agent-facing tool: add a Session to a group, or rename a member's alias. */
+  _groupToolDefinition() {
+    return {
+      name: 'session_cards_group',
+      description: 'Manage groups on this Session-cards board. `add_member` adds an existing Session to a group (group = group name or id, session = Session id or title, alias = optional member alias); `rename_member` changes a member alias (group, member = Session id or current alias, alias = new alias); `list_groups` lists the active groups with their goal and members (optionally only one group by name or id). Group names, Session titles and aliases are matched by name; when a name is ambiguous the candidates are returned instead of guessing.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          action: { type: 'string', enum: ['add_member', 'rename_member', 'list_groups'], description: 'add_member: 把会话加入群；rename_member: 改群成员别名；list_groups: 列出群组（名称、目标、成员）。' },
+          group: { type: 'string', description: '群名或群 ID：add_member / rename_member 必填；list_groups 可省略（省略时列出所有未归档的群，给出时只列这个群）。' },
+          session: { type: 'string', description: 'add_member 必填：会话 ID 或会话标题。' },
+          member: { type: 'string', description: 'rename_member 必填：该群内的会话 ID 或当前别名。' },
+          alias: { type: 'string', description: '成员别名：add_member 可省略（默认用会话标题）；rename_member 必填新名字（最多 32 字）。' },
+        },
+        required: ['action'],
+      },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: String(value ?? '') }],
+      },
+      execute: async (args, exec) => this._runGroupTool(args, exec?.signal),
+    };
+  }
+
+  _registerGroupTool() {
+    try {
+      this.ctx.inject(['tools'], (scope) => {
+        const tools = scope.get?.('tools') ?? scope.tools;
+        if (tools?.register === undefined) {
+          bootLog('group tool: no tools registry');
+          return undefined;
+        }
+        scope.effect(() => {
+          const dispose = tools.register(this._groupToolDefinition());
+          bootLog('group tool registered: session_cards_group');
+          return () => {
+            try {
+              dispose?.();
+            } catch {
+              /* the registry may already be gone on plugin reload */
+            }
+          };
+        }, 'session-cards: group tool');
+        return undefined;
+      });
+    } catch (failure) {
+      bootLog(`group tool registration failed: ${failure?.message ?? failure}`);
+    }
+  }
+
+  /** Run one action of `session_cards_group`; the returned string is what the model reads. */
+  async _runGroupTool(args, signal) {
+    this._owner();
+    const controller = this.ctx.get('sessionController');
+    return runGroupToolAction(args, {
+      groups: () => this._require().snapshot().groups ?? [],
+      newCommandId: newId,
+      execute: (command) => this.execute(command, signal),
+      listSessions: async () => ((await controller.list({}, signal)).items ?? []),
+      titleOf: async (row) => {
+        const id = String(row?.sessionId ?? row?.id ?? '');
+        let title = '';
+        try {
+          title = sessionTitleOf(row);
+        } catch {
+          title = '';
+        }
+        if (title.length === 0) {
+          try {
+            title = (await this._titleOf(id, signal)) ?? '';
+          } catch {
+            title = '';
+          }
+        }
+        return String(title ?? '').trim();
+      },
+    });
+  }
+
   /**
    * Register `/clear`: a blank Session in the same directory, and the old one archived.
    *
@@ -242,6 +323,7 @@ export default class SessionCardsService extends TypertRemoteService {
       await this._store.initialize();
       bootLog(`store ready: revision ${this._store.revision}, groups ${this._store.snapshot().groups.length}`);
       await this._registerClearCommand();
+      this._registerGroupTool();
       const typert = this.ctx.get('typert');
       if (!typert) throw new Error('缺少 typert 服务');
       typert.register({
@@ -687,7 +769,9 @@ export default class SessionCardsService extends TypertRemoteService {
   async takeClearPlan() {
     this._owner();
     const plan = CLEAR_HANDOFF.take();
-    bootLog(`clear plan read: ${plan === null ? 'null' : JSON.stringify(plan)}`);
+    // The Client polls this: a null answer is the common case and must not be logged (60 lines/min
+    // of "clear plan read: null" once filled the daemon log). Only a real plan is worth a line.
+    if (plan !== null) bootLog(`clear plan taken: ${JSON.stringify(plan)}`);
     return { plan };
   }
 
